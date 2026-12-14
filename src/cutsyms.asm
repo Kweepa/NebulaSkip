@@ -17,4 +17,4 @@ vbi_count_h	= $c00
 vbi_last_l	= $c01
 vbi_last_h	= $c02
 ITEM_BIAS	= $1
-amb_on	= $2c59
+amb_on	= $2c61

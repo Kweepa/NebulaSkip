@@ -49,6 +49,7 @@ EFFECTS = [
     ("JUMP", None, 0, 30),
     ("LAND", None, 0, 30),
     ("BOOST", None, 0, 30),
+    ("BEEP", None, 2, 0),
 ]
 
 # Hand-built effects (lump None above): name -> (POKEY AUDF per tick, noise).
@@ -60,6 +61,8 @@ SYNTH = {
     "LAND": ([255, 240, 220], True),
     # The boost pack's air jump: JUMP's sweep half an octave up (AUDF x 0.707).
     "BOOST": ([106, 89, 75, 64, 54, 46, 40, 34, 30], False),
+    # DNA rig: unscanned bounty body in the room (rig_beep). ~1.9 kHz, 3 ticks; priority 0 = anything cuts it.
+    "BEEP": ([16, 16, 16], False),
 }
 
 # Cue idents for the four shipped types. melee/shoot are what a clip sound frame plays.

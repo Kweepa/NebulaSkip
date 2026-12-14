@@ -33,8 +33,9 @@ SOUND_DORCLS	= 23
 SOUND_JUMP	= 24
 SOUND_LAND	= 25
 SOUND_BOOST	= 26
-SOUND_COUNT	= 27
-SOUND_RESIDENT_N	= 27
+SOUND_BEEP	= 27
+SOUND_COUNT	= 28
+SOUND_RESIDENT_N	= 28
 !if SOUND_COUNT * 2 > SOUND_TABLE_MAX {
 	!error "sound_table does not fit its BSS window"
 }
@@ -99,8 +100,10 @@ pc_land
 	!byte 3, 4, 30, 255, 240, 220
 pc_boost
 	!byte 9, 0, 30, 106, 89, 75, 64, 54, 46, 40, 34, 30
+pc_beep
+	!byte 3, 2, 0, 16, 16, 16
 
-; resident sound payload 395 bytes
+; resident sound payload 401 bytes
 ; copied into sound_table[0..SOUND_RESIDENT_N-1] by play_sound_init
 sound_res_words
 	!word pc_pistol
@@ -130,3 +133,4 @@ sound_res_words
 	!word pc_jump
 	!word pc_land
 	!word pc_boost
+	!word pc_beep
