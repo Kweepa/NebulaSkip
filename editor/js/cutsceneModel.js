@@ -14,10 +14,11 @@ import {
 /*
  * Cutscene data (map.cutscene) and its bake. Pure: no DOM.
  *
- * map.cutscene = { roomId, duration, starfield, starSeed, hideRoom, actors[] }
+ * map.cutscene = { roomId, duration, starfield, starSky, starSeed, hideRoom, actors[] }
  *   roomId    id of the room set aside for the cutscene (null = none)
  *   duration  seconds, CUT_DUR_MIN..CUT_DUR_MAX
  *   starfield true = scatter of CUT_STAR_COUNT stars behind everything (see STARS)
+ *   starSky   true = the starfield only covers the upper half of the view, like a sky
  *   hideRoom  true = the room's box / mesh is not transformed or stroked (the room still supplies the
  *             background colours, and its crates / doors / switches still draw)
  *   actors[]  { id, kind: "item"|"camera", x,y,z, path:[{x,y,z}], facing, ... }
@@ -60,6 +61,8 @@ import {
  *           x = 48 + d + (d >> 1) (96 columns = 192 hires px, ~1.5 columns per yaw tick); pixels outside
  *           0..95 / 0..127 are clipped. Drawn before the room. yaw is the camera's byte yaw at the frame.
  *           No pitch exists, so stars never move vertically.
+ *           starSky: stars with row >= CUT_STAR_SKY_ROWS are skipped (header byte 42 = row limit, 128 = all);
+ *           the others keep their places.
  * Engine playback: i = t >> 7, frac = (t & 127) << 1, linear lerp of position and shortest-arc yaw.
  */
 
@@ -77,6 +80,8 @@ export const CUT_PATH_MAX = 16;
 export const CUT_DATA_BUDGET = 2600;
 export const CUT_STAR_COUNT = 128;
 export const CUT_STAR_SEED_DEFAULT = 0xace1;
+/** starSky row limit. Plus / pair stars reach one row lower, so no pixel passes row 63. */
+export const CUT_STAR_SKY_ROWS = 63;
 export const CUT_FACING_ITEM = ["fixed", "path"];
 export const CUT_FACING_CAMERA = ["fixed", "path", "target"];
 /** Speed along the path: constant, or the distance fraction reshaped over time (see BAKE SPEC). */
@@ -218,7 +223,7 @@ export function parseStarSeed(text) {
 }
 
 export function newCutscene() {
-  return { roomId: null, duration: CUT_DUR_DEFAULT, starfield: false, starSeed: CUT_STAR_SEED_DEFAULT, hideRoom: false, actors: [] };
+  return { roomId: null, duration: CUT_DUR_DEFAULT, starfield: false, starSky: false, starSeed: CUT_STAR_SEED_DEFAULT, hideRoom: false, actors: [] };
 }
 
 /** A new actor. Items start at (x,y,z) with no path; the camera starts at an eye position. */
@@ -269,6 +274,7 @@ export function normalizeCutscene(raw) {
     roomId,
     duration: clampCutDuration(raw.duration),
     starfield: raw.starfield === true,
+    starSky: raw.starSky === true,
     starSeed: clampStarSeed(raw.starSeed ?? CUT_STAR_SEED_DEFAULT),
     hideRoom: raw.hideRoom === true,
     actors,
@@ -482,9 +488,9 @@ export function cutSampleAt(baked, tMs) {
   return { x: lerp(baked.x), y: lerp(baked.y), z: lerp(baked.z), yaw };
 }
 
-/** Bytes of the cooked data: fixed 42-byte header (4 + five 6-entry actor tables + stars, hide, flyby, star seed), 7 per sample, 2 per flyby sample. */
+/** Bytes of the cooked data: fixed 43-byte header (4 + five 6-entry actor tables + stars, hide, flyby, star seed, star rows), 7 per sample, 2 per flyby sample. */
 export function cutsceneBytes(baked, fly = null) {
-  let n = 42 + (fly ? 2 * fly.n : 0);
+  let n = 43 + (fly ? 2 * fly.n : 0);
   for (const a of baked.actors) n += 7 * a.ns;
   return n;
 }
@@ -493,7 +499,7 @@ export function cutsceneBytes(baked, fly = null) {
  * The star pixels visible at camera yaw byte `yaw` (the STARS spec):
  * [{ x: 0..95 colour-clock column, y: 0..127 row }]. Mirrors cut_stars in src/a8cutscene.asm.
  */
-export function cutStars(yaw, seed = CUT_STAR_SEED_DEFAULT) {
+export function cutStars(yaw, seed = CUT_STAR_SEED_DEFAULT, sky = false) {
   const out = [];
   const yb = ((Math.round(yaw) % 256) + 256) % 256;
   let x = clampStarSeed(seed);
@@ -517,6 +523,7 @@ export function cutStars(yaw, seed = CUT_STAR_SEED_DEFAULT) {
     }
     pa = az;
     py = row;
+    if (sky && row >= CUT_STAR_SKY_ROWS) continue;
     let d = (az - yb) & 255;
     if (d >= 128) d -= 256;
     if (d < -32 || d > 31) continue;

@@ -23,7 +23,7 @@ function strip(src) {
     .replace(/^export\s+/gm, "");
 }
 
-const files = ["roomGeom.js", "fontModel.js", "model.js", "cutsceneModel.js"];
+const files = ["tunesData.js", "roomGeom.js", "fontModel.js", "spriteModel.js", "model.js", "cutsceneModel.js"];
 const code = files.map((f) => strip(fs.readFileSync(path.join(jsDir, f), "utf8"))).join("\n\n");
 const api = new Function(`${code}\nreturn { normalizeDocument, bakeCutscene };`)();
 

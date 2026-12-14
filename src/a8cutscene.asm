@@ -19,7 +19,8 @@
 ;   34 star count  35 hide room
 ;   36 flyby AUDC distortion bits ($80 noise / $A0 tone, 0 = none)  37 flyby samples  38,39 offset of the flyby block
 ;   40,41 star seed (lo, hi, nonzero)
-;   42.. per actor, SoA: xl[ns] xh[ns] yl[ns] yh[ns] zl[ns] zh[ns] yaw[ns]   (8.8 world, yaw 0..255)
+;   42 star row limit: stars centred on this row or below are skipped (128 = full view, 63 = sky, upper half)
+;   43.. per actor, SoA: xl[ns] xh[ns] yl[ns] yh[ns] zl[ns] zh[ns] yaw[ns]   (8.8 world, yaw 0..255)
 ; Flyby sound (one voice, the first flyby item): while the cutscene runs the ambient tune is held (amb_on = 0)
 ; and POKEY channel 4 plays the baked curves: audf[n] vol[n] at the actors' 128 ms grid, both lerped
 ; like positions (frac = (t & 127) << 1), AUDC4 = dist | (vol >> 4), AUDF4 = audf, AUDCTL 0 (64 kHz).
@@ -53,6 +54,7 @@ CD_FLYOL	= 38
 CD_FLYOH	= 39
 CD_SEEDL	= 40
 CD_SEEDH	= 41
+CD_STARY	= 42
 
 *= CUT_BASE
 
@@ -459,7 +461,7 @@ cut_mul8
 ; row +-8 (mod 128), offsets from bits 3..6 of the second low / high byte. k = second high byte & 7:
 ; 0 plus, 1..2 vertical pair, else dot. With d = az - yaw (signed byte) a star shows for -32..31 at
 ; colour-clock column 48 + d + d/2. plot_pixel clips and does the bank switch itself; it leaves x0/y0
-; alone.
+; alone. Stars with row >= CD_STARY are skipped after the rng steps, so the rest keep their places.
 cut_stars
 	lda cut_data+CD_STARS
 	bne .st_go
@@ -513,6 +515,9 @@ cut_stars
 	lda cu_ssh
 	and #7
 	sta cu_sk
+	lda cu_ry
+	cmp cut_data+CD_STARY
+	bcs .st_out			; below the sky limit
 	lda cu_az
 	sec
 	sbc yaw
@@ -521,6 +526,7 @@ cut_stars
 	adc #32
 	cmp #64
 	bcc .st_vis
+.st_out
 	jmp .st_nx			; outside -32..31
 .st_vis
 	txa

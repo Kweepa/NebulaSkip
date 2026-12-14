@@ -789,7 +789,7 @@ function cutPreviewState() {
   if (editorMode !== "cutscene") return null;
   const cut = cutCurrent();
   const baked = cutBaked();
-  const out = { room: cutRoom(), cam: null, actors: [], starfield: !!cut?.starfield, starSeed: cut?.starSeed, hideRoom: !!cut?.hideRoom, yawByte: 0 };
+  const out = { room: cutRoom(), cam: null, actors: [], starfield: !!cut?.starfield, starSky: !!cut?.starSky, starSeed: cut?.starSeed, hideRoom: !!cut?.hideRoom, yawByte: 0 };
   if (!cut || !baked) return out;
   for (const a of cut.actors) {
     const b = baked.actors.find((o) => o.id === a.id);
@@ -1072,6 +1072,10 @@ function renderCutsceneLeft() {
   root.appendChild(stars);
 
   if (cut?.starfield) {
+    const sky = toggleField("Stars in upper half only", !!cut.starSky, () => cutApply((c) => (c.starSky = !c.starSky)));
+    sky.title = "Draw the starfield only in the upper half of the screen, like a sky";
+    root.appendChild(sky);
+
     const seedRow = document.createElement("div");
     seedRow.className = "btn-row";
     const seedIn = document.createElement("input");

@@ -26,7 +26,8 @@ Data (offsets are the CD_* equates in a8cutscene.asm), actor 0 is always the cam
     36 flyby AUDC distortion bits ($80 noise, $A0 tone; 0 = no flyby sound)
     37 flyby sample count   38..39 offset of the flyby block (audf[n] vol[n]) from the start of the data
     40..41 star seed (lo, hi; xorshift16 start value, never 0; default $ACE1)
-    42 sample blocks, per actor: xl[ns] xh[ns] yl[ns] yh[ns] zl[ns] zh[ns] yaw[ns]
+    42 star row limit: stars centred at or below this row are skipped (128 = all, 63 = starSky, upper half)
+    43 sample blocks, per actor: xl[ns] xh[ns] yl[ns] yh[ns] zl[ns] zh[ns] yaw[ns]
 The flyby block follows the actor sample blocks: audf[n] vol[n], n samples on the same 128 ms grid;
 the game lerps both and plays AUDC = dist | (vol >> 4), AUDF on POKEY channel 4.
 Positions are 8.8 world units, camera = eye, items as the editor places them (the game adds
@@ -83,8 +84,11 @@ CD_STARS = 34
 CD_HIDE = 35
 CD_FLYD, CD_FLYN, CD_FLYOL, CD_FLYOH = 36, 37, 38, 39
 CD_SEEDL, CD_SEEDH = 40, 41
-CD_SAMPLES = 42
+CD_STARY = 42
+CD_SAMPLES = 43
 CUT_STAR_COUNT = 128
+CUT_STAR_ROWS = 128
+CUT_STAR_SKY_ROWS = 63  # plus / pair stars reach one row lower, so no pixel passes row 63
 CUT_STAR_SEED_DEFAULT = 0xACE1
 KIND_CAMERA = 0xFF
 MAX_STEP_UNITS = 127  # the engine lerps a signed 8.8 delta per 128 ms sample
@@ -307,6 +311,7 @@ def normalize(raw) -> dict | None:
         "roomId": room_id,
         "duration": clamp_duration(raw.get("duration")),
         "starfield": raw.get("starfield") is True,
+        "starSky": raw.get("starSky") is True,
         "starSeed": clamp_star_seed(raw.get("starSeed", CUT_STAR_SEED_DEFAULT)),
         "hideRoom": raw.get("hideRoom") is True,
         "actors": actors,
@@ -546,6 +551,7 @@ def pack_data(cut: dict, level: dict, key: str) -> bytes:
     seed = clamp_star_seed(cut.get("starSeed", CUT_STAR_SEED_DEFAULT))
     head[CD_SEEDL] = seed & 0xFF
     head[CD_SEEDH] = seed >> 8
+    head[CD_STARY] = CUT_STAR_SKY_ROWS if cut.get("starSky") else CUT_STAR_ROWS
     body = bytearray()
     for i, a in enumerate(b["actors"]):
         if a["ns"] > 255:
