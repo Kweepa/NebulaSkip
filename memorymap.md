@@ -73,7 +73,7 @@ zone. Never from NMI. Item and door meshes stay inside the bracket from
 | `$4000-$5DFF` | Heap (`DYN_BASE`..`HEAP_LIM`), 7680 B: packed map + prefix, then up to two fused enemy banks, relocated as before. Check `tools/checkheap.py` for the tightest map. |
 | `$5E00-$67B8` | Code zone (`CODE0_BASE`..`CODE0_END`=`STATIC_BASE`, 3392 B, 903 B spare): pistol, process, elevator, cheats_apply, rig_poll. Main-loop-only code: runs with `PORTB_PLAY`, no trampolines. |
 | `$6B40-$78FF` | `STATIC_BASE` / `CUT_BASE`: empty (3520 B) except while a map-arrival cutscene plays: `cut_arrive` (loader.asm) loads disk file `CUT<letter>` here (`src/a8cutscene.asm` code ~830 B + that map's baked data from `tools/gencutscene.py`), runs it from `enter_card`, and the next load ignores it. The sprites and terminal tables moved to segment E. |
-| `$7900-$7FB8` | `QS_OVL`: QSAVE overlay (code 1079 B + 640 B payload buffer), called in place |
+| `$7900-$7F7D` | `QS_OVL`: QSAVE overlay (code 1661 B, 131 spare), called in place. Its one-record buffer `QS_BUF` is `$7600-$78FF`, the top of the cutscene block. |
 
 **Code-zone rules:** nothing in the zone may be called from the NMI/DLI/VBI path,
 run while `PORTB=$FF` (OS on), run inside a screen leaf (`$FE`), or be needed
@@ -87,7 +87,10 @@ restore `portb_cur`). Data cells inside zone code persist across a reboot.
 | `$4000-$453F` | `TAB_STAGE`: LUT source copied into `$D800+`/`$F000+` at every GAME start |
 
 Boot writes bank 1 (`BANK1`) and bank 0 (`BANK0`) once; the menu and a reboot
-do not touch banks, so they survive. Banks 2-3 are unused. Disk files: `GAME`
+do not touch banks, so they survive. Bank 2
+(`PORTB_BANK2` $EA) holds the saved state of each map, `$4000 + slot * $300`, slot 0-15 = map 1-16,
+slot 16 = the last quickload (`a8qsave.asm`; `bk_sector` in `loader.asm` is the only code that maps it).
+Bank 3 is unused. Disk files: `GAME`
 (A), `GAMEB`, `GAMEC`, `GAMED`, `GAMEE`, `BANK1`, `BANK0`, `MENU`, maps, enemy banks.
 
 ---

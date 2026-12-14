@@ -25,6 +25,10 @@ REQUIRED = [
     "hud_keys",
     "ready_weapon",
     "elev_reseat_pickups",
+    "barrel_bit",
+    "bk_sector",
+    "bk_l",
+    "bk_h",
 ]
 
 

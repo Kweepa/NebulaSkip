@@ -44,6 +44,8 @@ start
 	jsr install_reboot_stub
 	lda #START_LEVEL
 	sta level_num
+	lda #QSO_NEW
+	jsr qs_call
 	jsr LoadLevel
 	bcc .start_ok
 	jmp load_fail_hang
@@ -52,6 +54,8 @@ start
 	jsr init_weapon
 	jsr term_init				; bits = 42; death / level change keep it
 	jsr play_up2
+	lda #QSO_LAND
+	jsr qs_call
 	jsr enter_card
 
 main

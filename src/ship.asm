@@ -4,7 +4,8 @@
 ;
 ; Reachable: the current map and any map in ship_seen (visited, or its bounty was
 ; accepted at the terminal; permanent, quicksaved). Travel reloads the target map at
-; its spawn like next_level does: HP / ammo / weapons / bits are kept, keys are per-map.
+; its spawn like next_level does (go_map): HP / ammo / weapons / bits are kept, keys are
+; per-map, and a map visited before comes back as it was left.
 !zone ship
 
 ; X = node index (map - 1, 0..15) -> bit in ship_seen. Clobbers A, Y.
@@ -32,18 +33,14 @@ sh_mark
 ; ------------------------------------------------------------------
 s_go
 	jsr e_leave				; bank 0 back: restart_level binds the map there
-	stx level_num
 	dex
-	jsr sh_mark
-	lda #0
-	sta have_keys				; keys are per-map
-	jsr restart_level
+	jsr sh_mark				; before go_map: the landing snapshot includes it
+	inx
+	jsr go_map
 	bcc .go_ok
 	jmp load_fail_hang
 .go_ok
-	lda #1
-	sta den_arm
-	jmp enter_card
+	rts
 
 ; ------------------------------------------------------------------
 ; A = lo, X = hi -> dec5[0..4] ASCII, zero padded. Clobbers A, X. Moved here from

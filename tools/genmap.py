@@ -51,6 +51,7 @@ ENEMY_MAX = 24  # keep in sync with src/mem.asm and editor/js/model.js
 TRIG_MAX = 16
 TRIG_ROOM_MAX = 8
 TH_MAX = 128  # keep in sync with src/mem.asm (th_taken)
+REC_MAX = 768  # QSAVE_N * 128 in src/mem.asm
 FACE = {"+z": 0, "-z": 1, "+x": 2, "-x": 3}
 # Width × height × thickness; keep in sync with editor/js/model.js doorSizeForScale.
 DOOR_SIZE_BY_SCALE = {1: (4, 5, 1), 1.5: (6, 8, 1), 2: (8, 10, 1)}
@@ -1330,6 +1331,11 @@ def cook_one(level: dict, map_key: str) -> bytes:
     for lst, cap, what in caps:
         if len(lst) > cap:
             raise SystemExit(f"{map_key} has {len(lst)} {what} (max {cap})")
+    # Saved state of one map (src/a8qsave.asm): 16 bytes an enemy, one per thing / baked door /
+    # trigger / elevator, and 60 fixed.
+    rec = 16 * len(enemies) + len(things) + len(door_x) + len(triggers) + len(elevs) + 60
+    if rec > REC_MAX:
+        raise SystemExit(f"{map_key} needs {rec} B of saved state (max {REC_MAX})")
 
     # Per-room cap (streaming holds at most ROOM_MAX_TYPES banks).
     by_room: dict[int, set[int]] = {}

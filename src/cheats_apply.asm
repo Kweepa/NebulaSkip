@@ -67,12 +67,10 @@ apply_map
 	bcc .am_rts
 	cpy #MAP_NLEVELS + 1
 	bcs .am_rts
-	sty level_num
-	jsr restart_level
+	tya
+	tax
+	jsr go_map
 	bcs .am_fail
-	lda #1
-	sta den_arm				; as next_level: cutscene + docking card
-	jsr enter_card
 	lda #<cheat_msg_map
 	ldy #>cheat_msg_map
 	jmp cheat_show

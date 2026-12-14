@@ -344,14 +344,25 @@ ls_first	= qk_held + 1		; 1 = line_solids_* stops at the first hit
 sl_end		= ls_first + 1		; room-slice loop bound (leaf loops only, never nested)
 ut_end		= sl_end + 1		; update_triggers slice bound (trig_enter may reach sl_end users)
 QS_LATCH_END	= ut_end + 1
-; Quicksave slot: the last QSAVE_N sectors of the ATR (tools/mkatr.py checks
-; both numbers). The QSAVE overlay (a8qsave.asm) is loaded over bitmap A at
-; QS_OVL, above the three context pages a8_ctx_save parks at the top of the
-; draw bitmap, run with the screen blanked (den_arm = 1), and wiped after.
-QSAVE_N		= 5
-QSAVE_SEC	= 2876
-QS_OVL		= $7900			; in bank 0: code 1081 B + qso_buf 640 B, ends by $8000
+; Saved state: QSLOT_N records of QSAVE_N sectors at the end of the ATR from QSAVE_SEC
+; (tools/mkatr.py checks the numbers): one per map, then the quicksave. The map records
+; live in bank 2 during play. Code: the QSAVE overlay (a8qsave.asm), resident in bank 0.
+QSAVE_N		= 6
+QSAVE_SEC	= 2779
+QSLOT_CUR	= 16			; slots 0..15 = maps 1..16
+QSLOT_N		= 17
+REC_BASE	= $4000			; bank 2: slot * $300, ends $7300
+QS_OVL		= $7900			; in bank 0, code only, ends by $8000
 QS_OVL_LIMIT	= $8000
+QS_BUF		= $7600			; one record; top of the cutscene block, which is dead outside enter_card
+QSO_SAVE	= 0			; qs_call commands (a8qsave.asm)
+QSO_VERIFY	= 1
+QSO_RESTORE	= 2
+QSO_STASH	= 3
+QSO_RECALL	= 4
+QSO_LAND	= 5
+QSO_DIED	= 6
+QSO_NEW		= 7
 !if  QS_LATCH_END > RB_CELL {
 	!error "quicksave latches overlap rb_n"
 }
@@ -407,6 +418,7 @@ AI_LINK_BASE	= $4000
 PORTB_MAIN	= $fe			; window shows main RAM (bitmaps)
 PORTB_PLAY	= $e2			; window shows bank 0 (heap, code zone, static data)
 PORTB_BANK1	= $e6			; window shows bank 1 (tab LUT source only)
+PORTB_BANK2	= $ea			; window shows bank 2 (map records, bk_sector only)
 PORTB_OS	= $ff			; OS ROM on (SIOV only)
 ; Segment E: main RAM under the bank window, above the two bitmaps. Visible only
 ; with PORTB_MAIN, so the bitmaps are visible with it. Separate assemble
@@ -441,6 +453,9 @@ CODE0_BASE	= $5e00
 STATIC_BASE	= $6b40			; terminal tables and text (sprites live in segment E)
 CODE0_END	= STATIC_BASE
 STATIC_END	= $7900
+!if QS_BUF + QSAVE_N * 128 != STATIC_END {
+	!error "QS_BUF must end at STATIC_END"
+}
 !if QS_OVL != STATIC_END {
 	!error "QS_OVL must equal STATIC_END"
 }

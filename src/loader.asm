@@ -62,19 +62,19 @@ poll_quick_keys
 	lda player_hp
 	beq .pq_rts				; dead: nothing to save
 	jsr .pq_blank
-	lda #0					; QSO_SAVE
+	lda #QSO_SAVE
 	jsr qs_call
 	jmp .pq_end
 .pq_load
 	lda #0
 	sta in_qload
 	jsr .pq_blank
-	lda #1					; QSO_VERIFY (sets level_num)
+	lda #QSO_VERIFY				; sets level_num
 	jsr qs_call
 	bcs .pq_end
 	jsr restart_level
 	bcs .pq_hang
-	lda #2					; QSO_RESTORE
+	lda #QSO_RESTORE
 	jsr qs_call
 .pq_end
 	jsr maybe_stream_room			; the restored room's enemy banks
@@ -92,6 +92,79 @@ poll_quick_keys
 ; at boot), so this is a plain call; its C comes back.
 qs_call
 	jmp QS_OVL
+
+; 128 bytes between sio_dst (bank 0) and bk_l/h (bank 2), for the QSAVE overlay. A = $57:
+; to bank 2, else from it. Bounces through the sector buffer: the window shows one bank.
+; NMI may be on: its code is outside the window and it puts PORTB back.
+bk_sector
+	cmp #$57
+	beq .bs_w
+	lda bk_l
+	ldy bk_h
+	sta .bs_ld + 1
+	sty .bs_ld + 2
+	lda sio_dst_l
+	ldy sio_dst_h
+	sta .bs_st + 1
+	sty .bs_st + 2
+	lda #PORTB_BANK2
+	ldx #PORTB_PLAY
+	bne .bs_go
+.bs_w
+	lda sio_dst_l
+	ldy sio_dst_h
+	sta .bs_ld + 1
+	sty .bs_ld + 2
+	lda bk_l
+	ldy bk_h
+	sta .bs_st + 1
+	sty .bs_st + 2
+	lda #PORTB_PLAY
+	ldx #PORTB_BANK2
+.bs_go
+	sta $d301
+	ldy #127
+.bs_ld
+	lda $ffff,y
+	sta A8_SECBUF,y
+	dey
+	bpl .bs_ld
+	stx $d301
+	ldy #127
+.bs_lp
+	lda A8_SECBUF,y
+.bs_st
+	sta $ffff,y
+	dey
+	bpl .bs_lp
+	lda #PORTB_PLAY
+	sta $d301
+	rts
+bk_l	!byte 0
+bk_h	!byte 0
+
+; X = map 1..MAP_NLEVELS. Leave this map (its state goes to its record) and arrive on that
+; one: ship, exit trigger, map cheat. HP / ammo / bits carry over; keys are per map and come
+; back with the record. C=1 load failed.
+go_map
+	stx gm_to
+	lda #QSO_STASH
+	jsr qs_call
+	lda gm_to
+	sta level_num
+	lda #0
+	sta have_keys
+	jsr restart_level
+	bcs .gm_rts
+	lda #QSO_LAND
+	jsr qs_call
+	lda #1
+	sta den_arm				; DEN stays off until the next published frame
+	jsr enter_card
+	clc
+.gm_rts
+	rts
+gm_to	!byte 0
 
 ; A=size lo, Y=size hi → load_dest = heap_top = heap_top - size.
 ; C=0 ok; C=1 would run below the bank-0 heap floor (new top <= DYN_BASE). heap_top unchanged on fail.
@@ -1095,6 +1168,8 @@ death_restart
 	txs
 	sei
 	jsr reset_loadout
+	lda #QSO_DIED				; back to the landing: bits, contracts, shop; RECALL has the map
+	jsr qs_call
 	jsr restart_level
 	bcc .dw_ok
 	jmp load_fail_hang
@@ -1204,6 +1279,8 @@ play_up1
 play_up2
 	jsr mulset_init
 	jsr world_init
+	lda #QSO_RECALL				; the state this map was left in
+	jsr qs_call
 	jsr bty_apply
 	jsr maybe_stream_room
 	jsr init_hud
@@ -1420,17 +1497,12 @@ enter_card
 
 
 next_level
-	inc level_num
-	lda level_num
-	cmp #MAP_NLEVELS+1
+	ldx level_num
+	inx
+	cpx #MAP_NLEVELS+1
 	bcs episode_done
-	lda #0					; keys are per-map
-	sta have_keys
-	jsr restart_level
+	jsr go_map
 	bcs episode_done
-	lda #1
-	sta den_arm				; DEN stays off until the next published frame
-	jsr enter_card
 	rts
 
 episode_done

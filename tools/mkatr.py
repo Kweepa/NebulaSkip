@@ -18,10 +18,11 @@ SECTORS = 2880  # 360K single image; stock 1050 is 1040 (plan: two 1040 sides, g
 DIR_SEC = 20
 DIR_SECS = 4
 ENTRY = 16
-# Quicksave slot: the last QSAVE_N sectors of the disk, outside the file area.
-# src/mem.asm QSAVE_SEC / QSAVE_N must match (checked below).
-QSAVE_N = 5
-QSAVE_SEC = SECTORS - QSAVE_N + 1
+# Saved state: QSLOT_N records of QSAVE_N sectors at the end of the disk, outside the file
+# area (one per map, then the quicksave). src/mem.asm must match (checked below).
+QSAVE_N = 6
+QSLOT_N = 17
+QSAVE_SEC = SECTORS - QSLOT_N * QSAVE_N + 1
 
 # GAME is one ACME image with gaps (game.prg); it is cut into the four code
 # segments by the labels nebula.asm emits. GAMEE is segment E (sege.asm, main
@@ -182,7 +183,7 @@ def main() -> None:
             f"ATR overflow: files end at sector {used}, quicksave slot starts at {QSAVE_SEC}"
         )
     mem = (ROOT / "src" / "mem.asm").read_text(encoding="utf-8", errors="replace")
-    for sym, want in (("QSAVE_SEC", QSAVE_SEC), ("QSAVE_N", QSAVE_N)):
+    for sym, want in (("QSAVE_SEC", QSAVE_SEC), ("QSAVE_N", QSAVE_N), ("QSLOT_N", QSLOT_N)):
         m = re.search(rf"^{sym}\s*=\s*(\d+)", mem, re.M)
         if not m or int(m.group(1)) != want:
             raise SystemExit(f"src/mem.asm {sym} must be {want}")

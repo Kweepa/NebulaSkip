@@ -610,14 +610,12 @@ Today: 2677 in bounties, plus wallets (5-20) and safes (27-42).
 
 In order. The first two unblock everything else.
 
-1. **Maps must remember.** [agreed: the dead stay where they fell, and can be scanned at any time] Travelling reloads the map from scratch: enemies, pickups, keycard doors and shortcuts all reset. From reading the code (not tested), bounties do too, so the same corpses can be farmed by flying away and back.
-   - **Every corpse stays for good**, scanned or not, where it died. So no bounty can ever be lost by leaving.
-   - Enemies never leave the room they start in, so a corpse needs about 4 bytes: position, plus facing and which death pose. With 24 enemies that's ~100 B a map.
-   - Also per map: things taken (16 B), enemies dead and scanned (6 B), doors unlocked (4 B), terminal hacked (1 bit).
-   - About 125 B a map, 1.4 KB for eleven, 11 sectors on disk. Banks 2-3 are empty, so RAM is easy.
-   - A corpse costs as much to draw as a live enemy, so frame times on a return visit are the same as at the end of the fight.
-   - It's an extension of the save game: the quicksave holds the current map in detail, plus this record for every other one. The disk has room now. The save code has only ~57 B left in its slot, so write the records straight from bank 2, a sector at a time.
-   - **Dying has to fit this too.** Restarting the map today revives everyone and clears the scans. Suggest: dying puts you back to how things were when you landed, bits included. The record already holds that.
+1. ~~Maps must remember.~~ Built 2026-12-13.
+   - Leaving a map (ship, exit trigger, map cheat) stores its whole state in a 768 B record in bank 2, one per map, up to 16. Coming back applies it: corpses where they fell with their scans, pickups, drops, barrels, unlocked doors, spent triggers, lifts, and that map's keycards.
+   - **Living enemies go back to their posts at full health.** So you can't land on top of one.
+   - **Dying puts you back to how things were when you landed**: the map, bits, contracts, shopping and star chart. HP and armour reset as before. [proposed, built that way]
+   - Quicksave writes the records that changed since the last save, then the current state. They take the last 102 sectors of the disk.
+   - Still to add when it exists: terminal hacked (1 bit a map).
 2. **Contracts must close.** A `bounty_done` mask set by scanning the leader. It drives which contracts are listed.
 3. ~~Scanner beep.~~ Built.
 4. **Directory search a sector at a time**, before the 32nd file. There are 23 now.
@@ -635,7 +633,7 @@ In order. The first two unblock everything else.
 
 ## 11. Build order
 
-1. Map memory, closing contracts (engine 1-2).
+1. Closing contracts (engine 2). Map memory is done.
 2. Make the four maps play in order: Zuzax gates, contract unlocking, first-pass bounty values.
 3. **The Scorpion**, in place on Zuzax. It's the first hand-posed creature, so it shows what the others will cost.
 4. Verdan, with charges, boost and the Strider.
@@ -655,7 +653,7 @@ Every step after 5 makes a complete game bigger, so it can stop anywhere. Until 
 - [ ] Props: which of the proposed set to draw?
 - [ ] The cast: Strider, Scorpion, Skate, Turnkey. Names and bodies.
 - [ ] Jumping while sliding on ice?
-- [ ] Dying: back to how things were when you landed?
+- [ ] Dying: back to how things were when you landed? Built that way; confirm by playing it.
 - [ ] The last payment has to be made in person, on Port Aphelion?
 
 ### Settled 2026-12-13
