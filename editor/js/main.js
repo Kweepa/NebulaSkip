@@ -74,6 +74,9 @@ import {
   parseItemSpheres,
   itemMeshStats,
   itemPagePlan,
+  perMapKeys,
+  mapPropKeys,
+  ITEM_MAP_SLOTS,
   itemKeys,
   itemLabel,
   enemyGhostItemSegs,
@@ -95,7 +98,6 @@ import {
   ITEM_ICON_SIZE,
   ITEM_NAME_MAX,
   ITEM_PAGES_MAX,
-  BUILTIN_ITEM_COUNT,
   createObject,
   createDefaultDocument,
   localFocusRoom,
@@ -2791,6 +2793,17 @@ function addLevelAndSwitch() {
   setStatus(`Added ${name}`);
 }
 
+/** Status-bar warning when the open map goes over the per-map prop max (once per new set). */
+let warnedMapProps = "";
+function warnMapProps(level, name, stats) {
+  const key = stats.overProps ? `${level}:${stats.props.join("|")}` : "";
+  if (key && key !== warnedMapProps) {
+    // After the caller's own "placed / pasted" message.
+    queueMicrotask(() => setStatus(mapPropWarning(level, name, stats.props), true));
+  }
+  warnedMapProps = key;
+}
+
 function updateCenterChrome() {
   const titleEl = document.getElementById("center-title");
   const statsEl = document.getElementById("map-stats");
@@ -2816,6 +2829,7 @@ function updateCenterChrome() {
       });
       statsEl.title = formatMapLoadTitle(stats);
       statsEl.classList.toggle("error", !!stats.overBudget);
+      warnMapProps(doc.activeLevel, map.name || doc.activeLevel, stats);
     }
     return;
   }
@@ -3102,9 +3116,49 @@ function renderItemBudget() {
     `<tr><td>pages</td><td colspan="${plan.pages.length}" class="${over ? "error" : ""}">${plan.pages.length} / ${ITEM_PAGES_MAX}</td></tr>`;
 }
 
+/** Maps with anything in them, and the per-map props each one uses. */
+function mapPropUse() {
+  return LEVEL_NAMES.filter((n) => doc.maps?.[n]?.objects?.length).map((n) => {
+    const props = mapPropKeys(doc, doc.maps[n]);
+    return { level: n, name: doc.maps[n].name || n, props, over: props.length > ITEM_MAP_SLOTS };
+  });
+}
+
+function mapPropWarning(level, name, props) {
+  return `${level} ${name}: ${props.length} per-map props, max ${ITEM_MAP_SLOTS} (${props.map(itemLabel).join(", ")}). The build will refuse it.`;
+}
+
+/** Items tab, under the Per map heading: each map's count, and a warning for any over the max. */
+function renderMapPropBudget() {
+  const body = document.getElementById("map-prop-body");
+  const warn = document.getElementById("map-prop-warn");
+  if (!body || !warn) return;
+  const use = mapPropUse();
+  body.replaceChildren(
+    ...use.map((u) => {
+      const tr = document.createElement("tr");
+      const a = document.createElement("td");
+      const b = document.createElement("td");
+      a.textContent = `${u.level} ${u.name}`;
+      b.textContent = `${u.props.length} / ${ITEM_MAP_SLOTS}`;
+      if (u.over) b.className = "error";
+      tr.title = u.props.length ? u.props.map(itemLabel).join(", ") : "No per-map props";
+      tr.append(a, b);
+      return tr;
+    })
+  );
+  const over = use.filter((u) => u.over);
+  warn.hidden = !over.length;
+  warn.textContent = over.map((u) => mapPropWarning(u.level, u.name, u.props)).join(" ");
+}
+
 function renderItemList() {
   renderItemBudget();
-  renderMeshKeyList(document.getElementById("item-mesh-list"), allMeshKeys(), itemPagePlan(doc));
+  renderMapPropBudget();
+  const perMap = perMapKeys(doc);
+  const common = allMeshKeys().filter((k) => !perMap.includes(k));
+  renderMeshKeyList(document.getElementById("item-mesh-list"), common, itemPagePlan(doc));
+  renderMeshKeyList(document.getElementById("item-mesh-list-map"), perMap, null);
   const rem = document.getElementById("btn-item-remove");
   if (rem) rem.disabled = !isCustomItem(itemMeshKey);
   document.getElementById("btn-item-spin")?.classList.toggle("active", itemSpinPreview);
@@ -3137,7 +3191,7 @@ function addCustomItem() {
   markDirty();
   buildPalette();
   selectItemKey(name);
-  setStatus(`Added item "${name}" (TH ${BUILTIN_ITEM_COUNT + doc.customItems.length - 1}). Name it in the inspector.`);
+  setStatus(`Added item "${name}". Name it in the inspector.`);
 }
 
 /**
@@ -3462,6 +3516,7 @@ function toggleItemDoor(key) {
   }
   pushUndo();
   const base = defaultItemMeta(key);
+  // perMap is kept: a door face can be a per-map prop too.
   setItemMeta(doc, key, want ? { door: true } : { door: false, rotating: base.rotating, pickup: base.pickup, rides: base.rides });
   markDirty();
   buildPalette();
@@ -3498,6 +3553,24 @@ function buildItemFlags(root, key) {
       ? "Shipped door style"
       : "Door type: appears under Doors in the Maps picker and in the doorway Type list. Mesh origin = bottom-centre of the face, X across, Z out.",
     () => toggleItemDoor(key)
+  );
+  const fixedSlot = !custom || meta.pickup;
+  flag(
+    "Per map",
+    meta.perMap,
+    fixedSlot,
+    fixedSlot
+      ? "Always loaded: built-ins, pickups and shipped doors have fixed slots in the game"
+      : `On: the mesh is stored in each map that uses it, max ${ITEM_MAP_SLOTS} of these per map. Off: always loaded, on every map.`,
+    () => {
+      pushUndo();
+      setItemMeta(doc, key, { perMap: !meta.perMap });
+      markDirty();
+      refreshAll();
+      const over = mapPropUse().filter((u) => u.over);
+      if (over.length) setStatus(over.map((u) => mapPropWarning(u.level, u.name, u.props)).join(" "), true);
+      else setStatus(`"${itemLabel(key)}" is now ${meta.perMap ? "always loaded" : "per map"}`);
+    }
   );
   if (!door && !bump) {
     flag("Rotating", meta.rotating, false, "Yaw-spins in the editor and in game", () => {
@@ -4710,7 +4783,7 @@ function renderInspector() {
     const stats = itemMeshStats(doc.items[itemMeshKey]);
     const p = document.createElement("p");
     p.className = stats.over ? "error" : "muted";
-    p.textContent = `${stats.nv} verts · ${stats.ne} lines · unique X ${stats.nx}/${ITEM_MAX_UNIQUE} · unique Z ${stats.nz}/${ITEM_MAX_UNIQUE} · ~${stats.bytes} B · page ${itemPagePlan(doc).pageOf[itemMeshKey] ?? 0}`;
+    p.textContent = `${stats.nv} verts · ${stats.ne} lines · unique X ${stats.nx}/${ITEM_MAX_UNIQUE} · unique Z ${stats.nz}/${ITEM_MAX_UNIQUE} · ~${stats.bytes} B · ${itemMeta(doc, itemMeshKey).perMap ? "per map" : `page ${itemPagePlan(doc).pageOf[itemMeshKey] ?? 0}`}`;
     root.appendChild(p);
     if (itemMeshKey !== "boost pack" && !doc.items[itemMeshKey].verts.length && !doc.items[itemMeshKey].spheres?.length) {
       const f = document.createElement("p");
@@ -4926,7 +4999,14 @@ function renderInspector() {
           ` · flat ground, walking speed`;
       };
       redrawJump();
-      for (const row of mapKindStatRows(mapStats(doc))) {
+      const openStats = mapStats(doc);
+      const propLine = document.createElement("p");
+      propLine.className = openStats.overProps ? "error" : "muted";
+      propLine.textContent = openStats.overProps
+        ? mapPropWarning(doc.activeLevel, activeMap(doc).name || doc.activeLevel, openStats.props)
+        : `Map props ${openStats.props.length}/${ITEM_MAP_SLOTS}${openStats.props.length ? `: ${openStats.props.map(itemLabel).join(", ")}` : ""}`;
+      root.appendChild(propLine);
+      for (const row of mapKindStatRows(openStats)) {
         const line = document.createElement("div");
         line.className = "field level-stat";
         const label = document.createElement("span");

@@ -716,6 +716,16 @@ button:disabled {
   margin-bottom: 1rem;
 }
 
+.item-group {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 0.8rem;
+}
+
+#map-prop-warn {
+  margin: 0 0 0.5rem;
+  color: #f88;
+}
+
 .palette-item.active {
   border-color: var(--accent);
   color: var(--text);

@@ -46,6 +46,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import genitems
 import mapnames
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -147,12 +148,10 @@ def custom_item_names() -> list[str]:
     return out
 
 
-def item_type(name: str) -> int:
-    if name in BUILTIN_ITEMS:
-        return BUILTIN_ITEMS.index(name)
-    custom = custom_item_names()
-    if name in custom:
-        return len(BUILTIN_ITEMS) + custom.index(name)
+def item_type(name: str, level: dict, key: str) -> int:
+    """Mesh slot of a cutscene item. The map's own props (per-map items) are loaded before it runs."""
+    if name in BUILTIN_ITEMS or name in custom_item_names():
+        return genitems.item_slots(level, key)[name]
     raise CutError(f"cutscene item {name!r} is not a placeable item")
 
 
@@ -525,7 +524,7 @@ def validate_hard(cut: dict, level: dict, key: str) -> None:
         raise CutError(f"{key}: the cutscene room is the spawn room")
     for a in cut["actors"]:
         if a["kind"] == "item":
-            item_type(a["item"])
+            item_type(a["item"], level, key)
 
 
 def pack_data(cut: dict, level: dict, key: str) -> bytes:
@@ -565,7 +564,7 @@ def pack_data(cut: dict, level: dict, key: str) -> bytes:
                         f"{key}: actor {i} moves {abs(vals[j] - vals[j - 1]) / 256:.0f} units in one {CUT_STEP_MS} ms step "
                         f"(max {MAX_STEP_UNITS}); lengthen the cutscene or shorten the path"
                     )
-        head[CD_KIND + i] = KIND_CAMERA if a["kind"] == "camera" else item_type(a["item"])
+        head[CD_KIND + i] = KIND_CAMERA if a["kind"] == "camera" else item_type(a["item"], level, key)
         head[CD_SCALE + i] = {1: 0, 2: 1, 4: 2, 8: 3}[a["scale"]]
         head[CD_NS + i] = a["ns"]
         off = CD_SAMPLES + len(body)

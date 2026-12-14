@@ -1,5 +1,6 @@
 ; Item / door mesh tables -> mesh scratch (segment E, sege.asm). The blobs
-; (item_blob.asm, tools/genitems.py) sit here too. Callers (mesh.asm) are between
+; (item_blob.asm, tools/genitems.py) sit at the start of E; the last page is the map's
+; own props (E_PROP). Callers (mesh.asm) are between
 ; e_enter and e_leave and stay there through stroke_mesh: xid_ptr, zid_ptr,
 ; col_ptr, edge_ptr and edge_b point into this segment.
 !zone e_item
@@ -111,5 +112,3 @@ fill_item_slot
 	adc #0
 	sta edge_b+1
 	rts
-
-!source "item_blob.asm"

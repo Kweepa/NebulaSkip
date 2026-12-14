@@ -608,20 +608,14 @@ def cook_one(level: dict, map_key: str) -> bytes:
         "gold key": 8,
         "rune of earth magic": 6,
     }
-    for ci, cname in enumerate(custom_item_names()):
-        TH_TYPE[cname] = len(BUILTIN_ITEMS) + ci
-
-    # Door type byte = mesh slot: built-ins and customs sit at their TH number, the four shipped
-    # doors follow (mirrors genitems.py slot order). Any item can be a door.
-    DOOR_SLOT = {k: i for i, k in enumerate(BUILTIN_ITEMS)}
-    for ci, cname in enumerate(custom_item_names()):
-        DOOR_SLOT[cname] = len(BUILTIN_ITEMS) + ci
-    door_base = len(BUILTIN_ITEMS) + len(custom_item_names())
-    for di, dname in enumerate(DOOR_ITEM_NAMES):
-        DOOR_SLOT[dname] = door_base + di
-        DOOR_SLOT[dname.capitalize()] = door_base + di
-    if door_base + len(DOOR_ITEM_NAMES) > 127:
-        fail(f"{map_key}: {door_base + len(DOOR_ITEM_NAMES)} item slots; door type is 7 bits")
+    # Door type byte = mesh slot: items sit at their TH number (the map's own props in the per-map
+    # slots), the four shipped doors follow (genitems.item_slots). Any item can be a door.
+    DOOR_SLOT = genitems.item_slots(level, map_key)
+    for cname in custom_item_names():
+        if cname in DOOR_SLOT:
+            TH_TYPE[cname] = DOOR_SLOT[cname]
+    if max(DOOR_SLOT.values()) > 126:
+        fail(f"{map_key}: {max(DOOR_SLOT.values()) + 1} item slots; door type is 7 bits")
 
     # Tag → first elevator index. Shared tags are one group (elev_grp).
     # Switch and summon stay single-car; a repeated tag is a cook error there.

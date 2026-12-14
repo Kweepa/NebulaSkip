@@ -415,7 +415,19 @@ PORTB_OS	= $ff			; OS ROM on (SIOV only)
 ; Rules: no map accessors (_mx/_my patch sites) in E, no calls from E into the
 ; bank-0 code zone, never from NMI.
 SEG_E_BASE	= $6000
-SEG_E_LIMIT	= $8000
+; Top of E: the mesh page of the map's own props (up to 4, ITEM_MAP_SLOTS in tools/genitems.py).
+; Written at every level load by the overlay in the map prefix (prop_stub, overlay.asm) from
+; records tools/mkreloc.py packs into the prefix.
+E_PROP_N	= 432			; 4 * (6+6 unique X/Z, 4*16 vert, 2*16 line bytes)
+E_PROP		= $7e50
+SEG_E_LIMIT	= $7e50			; E_PROP
+!if E_PROP + E_PROP_N != $8000 or SEG_E_LIMIT != E_PROP {
+	!error "E_PROP must end at $8000 and start at SEG_E_LIMIT"
+}
+E_ITEM_TAB	= $6009			; item_blob.asm tables, right after the jmp table (checked there)
+OVERLAY_HDR	= 6			; map prefix header: overlay, reloc, prop lengths (tools/mkreloc.py)
+PROP_RUN	= CLIP_X0		; overlay's copy loop runs here: outside the bank window, free at load
+PROP_RUN_N	= 128			; CLIP_X0 .. CLIP_Y1
 E_STAMP_VIEW	= SEG_E_BASE		; A = 1 when the tracked splat is on screen
 E_TERMINAL	= SEG_E_BASE + 3	; terminal_run (terminal / ship chart / rig scan)
 E_ITEM_SLOT	= SEG_E_BASE + 6	; fill_item_slot (item / door mesh tables)

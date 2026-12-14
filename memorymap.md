@@ -46,6 +46,11 @@ for the one byte and restoring the PORTB value it found.
 
 ### Segment E (`$6000-$7FFF`, main RAM under the window)
 
+`$7E50-$7FFF` (`E_PROP`, 432 B) holds the meshes of the map's own props: up to four items flagged
+"Per map" in the editor. `tools/mkreloc.py` packs them into each map's prefix as copy records
+(`genitems.prop_records`) and `prop_stub` in `src/overlay.asm` writes them at every level load, along
+with slots `ITEM_MAP_BASE..+3` of the item tables. Code and text in E must end by `$7E50`.
+
 Assembled on its own from `src/sege.asm` after GAME, like the QSAVE overlay
 (`tools/genesyms.py` exports every `game.lbl` symbol the E tree does not define
 into `esyms.asm`; labels land in `gamee.lbl`, so they do not collide with the

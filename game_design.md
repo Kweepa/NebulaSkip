@@ -48,7 +48,7 @@ The directory holds 31 files in a 512-byte buffer that is already full. One imag
 | Ship chart | 13 usable rows, one node each | 11-12 maps fit. 13 is the ceiling. |
 | Contract list | 6 rows on screen, 16 in the save mask | Fine if only open contracts are listed (never more than 3 here). |
 | Shop list | 6 rows on screen, bought items disappear | 5 used. |
-| Terminal text (segment E) | 541 B spare | 7 more contracts need ~1.3 KB. Move the text to bank 2 or 3, both empty. |
+| Terminal text (segment E) | 808 B spare | 7 more contracts need ~1.3 KB. Move the text to bank 2 or 3, both empty. |
 | Enemies | 4 types, 12-16 points each | Section 6. |
 | Map size | 4096 B packed, tune excluded | Syzygy is ~25 B under. This is memory, not disk. Syzygy only loads humans, so the cap can probably go up ~1 KB for maps like it. |
 | Per map | 32 rooms, 24 enemies, 16 triggers (8 per room), 8 elevators | |
@@ -56,6 +56,71 @@ The directory holds 31 files in a 512-byte buffer that is already full. One imag
 | Frame time | nav ≤130 ms, combat ≤200 ms | |
 
 The real budget is authoring time, so maps come in sizes: **L** (25+ rooms), **M** (14-18), **S** (6-8, one idea done well).
+
+### What a room can hold [agreed: a few objects, a couple of enemies, a few doors]
+
+Every room has to be drawn from these. Worst view from any doorway, measured with `tools/perftour.py`:
+
+| Room | Contents | Worst frame |
+| :--- | :--- | ---: |
+| Sump Station | 2 rocks, 2 small props, 2 doors | 136 ms |
+| Lost Vein | 3 rocks, 1 item, 2 doors | 170 ms |
+| Crusher Hall | 2 enemies, 2 small props, 2 boxes, 2 doors | 153 ms |
+| The Stope | 2 enemies, 1 rock, 1 small prop, 3 platforms, 2 doors | 187 ms |
+| Hoist Gallery | 2 enemies, 2 small props, 2 boxes, 5 doors | 204 ms |
+| The Deep Cut | 3 enemies, 3 props, 1 box, 3 doors | 204 ms |
+| Crystal Basin (Zuzax) | 2 enemies, 1 item, 4 boxes, 5 doors, S-shaped | 272 ms |
+| Ridge Hall (Zuzax) | 3 enemies, 5 props, 3 doors, L-shaped | 272 ms |
+
+So, per room:
+
+| | Enemies | Big props (12-16 lines) | Boxes and platforms | Doors |
+| :--- | ---: | ---: | ---: | ---: |
+| Walking | 0 | 2 | 2-3 | 3 |
+| Fighting | 2 | 1 | 2 | 3 |
+| Laser or machine | 0 | 0-1 | 2 and the mover | 2 |
+| Showpiece, one or two a map | 2 | 2 | 3 | 3 |
+
+Going over in one column means giving something up in another.
+
+**What's free or nearly, and has to do the work instead:**
+
+- **Size and height.** A vast empty box is 12 lines, the same as a cupboard. Shafts, long corridors and big drops are the scenery. Plain boxes are cheapest; L, S, T and pit rooms have more edges, so spend them where the shape matters.
+- **Colour.** One strong colour per map.
+- **A rule.** Gravity, ice, vacuum, moving machines. A map is remembered for how you move through it.
+- **Props of its own.** One or two light ones used all over the map, and at most one heavy landmark. See below.
+- **Words.** "Tournament in progress. Players only." costs nothing.
+- **The cutscene.** The one place to show what somewhere looks like from outside.
+
+**What the engine can't do,** so no idea may depend on it: seeing into the next room, holes in a floor that lead to another room, tilted rooms, crowds, rows of anything.
+
+### Props [proposed, apart from the built ones]
+
+What braces do for Syzygy and mushrooms do for Zuzax: you should know the map from one screenshot. **Dressing** is light, 10 lines or fewer, and turns up everywhere. A **landmark** is heavier and turns up once or twice. Line counts for new ones are targets.
+
+| Map | Dressing | Landmark |
+| :--- | :--- | :--- |
+| Port Perihelion | Greeble (7), chair (10) [built] | DNA sign (11), viper (14) [built] |
+| Syzygy Rock | Brace (12), rock (16), one chair [built] | Ore cart (14) |
+| Verdan | Tree (9) [built], fern (8), hanging vine (4) | Bob's amp stack (12) |
+| Tarn | Icicles (6), ice shard (8) | Desk with a phone (12) |
+| Zuzax | Mushroom cap (10) and stem (9), tree root (15) [built] | |
+| Relay Nine | Lattice strut (6) | Dish (10) |
+| The Breakers | Broken hull rib (5), slack cable (4) | Winch (12), viper |
+| Tilt Station | Ball: the sphere [built], cue (3) | Rack (6) |
+| Cinder | Pipe elbow (8), valve wheel (8) | Control panel (10) |
+| Hulk Penitent | Cell bars (6) | Bunk (10), control panel |
+| Port Aphelion | Potted plant (8), the only living thing in the place | Desk (no phone), chair, DNA sign |
+
+- **Each has a job.** Icicles and vines hang, so they show off a high ceiling. Ribs and struts show how long a hull is. A pipe says which way the machine is.
+- **Mesh limits:** 16 points, 16 lines, 2 spheres, and no more than 6 different X and 6 different Z values.
+- **Four props a map, loaded with the map.** [built 2026-12-13] Mark a prop **Per map** in the editor's Items tab; anything not marked is always loaded. The editor counts each map's props (things, doors and cutscene items) and warns past four, and the build refuses a fifth. The meshes ride in the map file's prefix, which is thrown away after loading, and get copied to a fixed four-slot block in segment E. So they don't count against the 4096 B map limit, and the total number of props in the game is limited only by disk.
+- **Always loaded, not counted in the four:** pickups, terminal, ship, barrel, light post, arrows, bird, sphere, doors.
+- **The built maps already fit.** Perihelion uses four (greeble, chair, DNA sign, viper), Verdan's stub one (tree), Syzygy three (brace, rock, chair), Zuzax four (mushroom cap, stem, root, tree). That's why Zuzax gets no egg clutch unless the tree goes.
+- **It freed memory.** Segment E went from 541 B spare to 808. The copying code is in the prefix too, so it costs nothing once the map is loaded.
+- A prop used on two maps is stored in both files, about 80 B each time. Every map's block is padded to the longest one, 382 B today.
+- Arrival cutscenes run after the map has loaded, so they can use that map's four and the common set, nothing else. All four built ones already do.
+- The ammo box (15 lines) is on no map and ammo is unlimited. Dropping its mesh frees another 84 B.
 
 ## 3. Story
 
@@ -120,17 +185,17 @@ row 14     Tarn
 | 2 | Tarn | Ice moon | M | The Cold Callers | Sliding floors | Skate | Thin Air | proposed |
 | 2 | Zuzax | Planet | L | The Zuzax Reavers | Wildlife | Scorpion | Drift | built, ungated |
 | 3 | Relay Nine | Station | S | Dead Air | Mostly outside the hull | Suited humans | Signal | proposed |
-| 3 | The Breakers | Ships | M | The Chop Shop Four | Wrecks joined by airlocks | Suited humans | Cold Storage | proposed |
-| 3 | Tilt Station | Station | M | The Pool Sharks | Casino front, back rooms | | Night Watch | proposed |
+| 3 | The Breakers | Ships | M | The Chop Shop Four | Crossing between two hulls | Suited humans | Cold Storage | proposed |
+| 3 | Tilt Station | Station | S | The Pool Sharks | You're on the pool table | | Night Watch | proposed |
 | 4 | Cinder | Refinery moon | M | The Night Shift | Moving machinery, lasers | Slag crab (maybe) | Undertow | proposed |
-| 4 | Hulk Penitent | Ship | L | The Skeleton Crew | Everything at once | Turnkey | Long Dark | proposed |
+| 4 | Hulk Penitent | Ship | M | The Skeleton Crew | The same corridor, again and again | Turnkey | Long Dark | proposed |
 | 5 | Port Aphelion | Station | S | The Lenders | Perihelion, but clean | Turnkey | Harbor Lights | proposed |
 
 Spare tune: Outpost. Slot 12 is open.
 
 ## 5. Gear
 
-**Every item is out there to be found.** [agreed] The shop sells them too, at prices you will never sensibly reach. The listing is the advert: it tells you the thing exists and what it does.
+**Every item is out there to be found.** [agreed] The shop sells the gear below too, at prices you will never sensibly reach. The listing is the advert: it tells you the thing exists and what it does.
 
 | Gear | Found | Shop price | Opens | State |
 | :--- | :--- | ---: | :--- | :--- |
@@ -150,6 +215,23 @@ That is 8 shop rows with a recharge, and the screen shows 6. Bought and found it
 Keycards (alpha red, beta blue, gamma yellow) are per map and dropped when you leave. They gate *within* a map; gear gates *between* maps.
 
 `shop_owned` is a 16-bit mask with 5 bits used. It is already quicksaved and can already drive remote doors. Found and bought gear should set the same bit, as the boost pack does.
+
+### Upgrades [proposed]
+
+The four items above open things. These don't: they're permanent, so more of the maps have something worth finding. The Breakers has none yet: ammo is unlimited, so nothing to do with ammo is worth having. Nothing may ever require one.
+
+| Item | Found | Does |
+| :--- | :--- | :--- |
+| **Scorpion shell** | Zuzax, from the Broodmother | You take less damage |
+| **Receiver** | Relay Nine | The ship chart shows how many bounties are left on each map |
+| **Overcharged coil** | Cinder | The pistol hits harder, in time for the Turnkeys |
+| **The Penitent's bell** | Hulk Penitent | Story only: proof of what the lenders did, and the reason to go after them |
+
+- Found only, never sold. The shop list is already longer than its screen.
+- Each is a bit in `shop_owned`: 5 used, 2 more for charges and the suit, 4 for these, 5 left.
+- Nothing to draw but the pickup, so each counts as a prop in its room.
+- The Receiver reads the per-map records (engine 1), plus a bounty total for maps you haven't visited.
+- How much less damage and more punch: decide by playing. Code space not checked.
 
 ### Vacsuit and airlocks [agreed]
 
@@ -186,7 +268,7 @@ Code is `rig_beep` in `src/rig.asm` (`RB_MIN` and `RB_DIST_MAX` set the rate). T
 
 - Enemies wear a circle on the head. The renderer already draws circles for items and projectiles, so it's one more per enemy, at the head joint. Frame cost not measured.
 - It's the human bank with a flag, not a new enemy, so it costs no memory or disk.
-- Fights should feel different: low gravity, long sight lines, no cover but struts. Two at a time, far apart.
+- Fights should feel different: low gravity, long sight lines, no cover. Two at a time, far apart, in an otherwise empty room, which leaves time for the helmets.
 - A miss that goes nowhere is fine. A hit could vent: a burst of pixels from the suit, using the existing splat.
 
 ### Hack squid
@@ -247,6 +329,7 @@ An environment puzzle, not an enemy. A mount on the wall sweeps a beam around a 
 - Draw the beam so it stops at the crate. Otherwise the cover doesn't look like cover.
 - At 130-200 ms a frame, a fast beam would skip past you. Test the whole angle swept since the last frame, and keep it slow: 6-8 seconds a turn.
 - Settings per mount: speed, direction, start angle, full circle or back and forth.
+- A laser room has no enemies in it and at most two crates.
 - First seen somewhere harmless on Tilt Station, used seriously on Cinder and the Penitent.
 
 ### Ice [agreed]
@@ -259,7 +342,7 @@ This is close to free. A jump already locks your heading and carries you at walk
 - **Rough patches** are thin platforms or crates, 1 unit high. Standing on anything that isn't the bare floor is normal walking. No new map data.
 - Stopped against a wall, you can push off in any direction, so you can't get stuck.
 - Patches at least 4 units wide, so a slow frame can't carry you over one.
-- Crates are the puzzle pieces: something to stop against in the right place.
+- Crates are the puzzle pieces: something to stop against in the right place. Two or three stopping points a room, patches included.
 - Can you jump while sliding? Suggest yes. It makes boost a way to skip a puzzle you've already understood.
 - Rough patches need to look rough: a few scratch lines, or they read as plain boxes.
 
@@ -286,14 +369,14 @@ ACT 5   Port Aphelion                                 pay or shoot
 | Syzygy Rock | Its own keycards | **Charges** | Boost, charges |
 | Verdan | Charges, then its own boost | **Boost** | Squid |
 | Tarn | Boost, charges | **Vacsuit** | Squid |
-| Zuzax | Boost | The Penitent's name | Charges |
-| Relay Nine | Vacsuit | | Squid |
+| Zuzax | Boost | Scorpion shell, the Penitent's name | Charges |
+| Relay Nine | Vacsuit | Receiver | Squid |
 | The Breakers | Vacsuit, boost | | Squid |
 | Tilt Station | Vacsuit (in by the service lock) | **Squid** | Squid |
-| Cinder | Squid | | Charges |
-| Hulk Penitent | All four | | |
+| Cinder | Squid | Overcharged coil | Charges |
+| Hulk Penitent | All four | The Penitent's bell | |
 
-Each item is needed on the map where you find it, soon after you find it, and then on older maps. All three Act 2 contracts are on offer at once. Tarn and Zuzax let you in without boost, but not far.
+Each item in bold is needed on the map where you find it, soon after you find it, and then on older maps. All three Act 2 contracts are on offer at once. Tarn and Zuzax let you in without boost, but not far.
 
 ### What unlocks a contract [proposed]
 
@@ -350,16 +433,18 @@ Scanning the **leader**, the highest bounty on the map, closes the contract. Clo
 
 ### Verdan [stub; layout proposed]
 
-**Look:** deep green. Heavy gravity makes a plain jump feel stubby, so the map is about getting *up*: forest floor, canopy, crown. Trunks as columns, platforms as boughs, birds. A band camp, then a vault that has no business being in a jungle.
+**Look:** deep green. Heavy gravity makes a plain jump feel stubby, so the map is about getting *up*: forest floor, canopy, crown. One or two trunks to a room, as tall plain columns that run up out of sight. Boughs are platforms. The height does the work: the landing zone is already 46 units tall.
 
-**Enemies:** humans, plus Striders on the forest floor. Long sight lines down there, so you see them decide.
+**Props:** trees, ferns and hanging vines. Bob's amp stack on the Main Stage.
+
+**Enemies:** humans, plus Striders on the forest floor, never more than one Strider and one human. Big bare rooms down there, so you see it decide.
 
 | Tier | Rooms | Gate |
 | :--- | :--- | :--- |
-| Floor | LZ, Undergrowth, Tour Bus, Green Room, Acid Pit | Open |
-| Vault | Back wall of the Acid Pit → Antechamber → Counting Room | Charges |
-| Canopy | Low Boughs, Rope Walk, Lighting Rig, Crow's Nest | Boost: ledges 7-9 up |
-| Crown | Main Stage: Bob, and a long drop to the LZ as the shortcut home | From the canopy |
+| Floor | LZ, Undergrowth, Tour Bus (a narrow box room), Green Room, Roadie Run | Open |
+| Vault | Back wall of the Roadie Run → Antechamber → Counting Room | Charges |
+| Canopy | Low Boughs, Long Bough, Crow's Nest: 3 platforms each, nothing else | Boost: ledges 7-9 up |
+| Crown | Main Stage: Bob, one guard, one amp. A door high in the LZ wall is the shortcut home | From the canopy |
 
 **Unique:** the boost pack, in the Counting Room. It's the flying rig from Bob's stage show.
 
@@ -369,13 +454,15 @@ Scanning the **leader**, the highest bounty on the map, closes the contract. Clo
 
 ### Tarn [proposed]
 
-**Look:** white and pale blue, sparse. A frozen lake with a drowned settlement under it. Low gravity (around 30). Frost pillars, a call centre full of chairs.
+**Look:** white and pale blue, and almost nothing in it. That's right for ice, and cheap. Low gravity (around 30).
 
-**Enemies:** humans, and Skates out on the ice.
+**Props:** icicles and ice shards. In the settlement, a desk with a phone on it. One per room, always ringing, never two.
 
-**Structure:** one huge lake room in the middle, seen from every height. Its floor is ice, and the rooms around it each teach one slide: to a wall, to a crate, to a patch, then a chain. Cracks in the ice take charges and drop you into the settlement; a ring of ledges takes you back up with boost.
+**Enemies:** humans, and Skates out on the ice. One Skate in an empty room is a whole fight.
 
-**Unique:** the vacsuit, in a ship frozen into the lake bed. Its airlock is the first one that lets you through.
+**Structure:** one huge bare lake room in the middle, with a ledge around one side, so there's a high way and a low way through. The rooms off it each teach one slide: to a wall, to a crate, to a patch, then two in a row. **Three stopping points a room at most**, since every patch is another box to draw. A cracked wall on the shore leads down to the settlement.
+
+**Unique:** the vacsuit, in a ship frozen into the ice. From outside it's just its airlock door. That airlock is the first one that lets you through.
 
 **Contract:** *The Cold Callers. They have been trying to reach you about your ship's extended warranty.*
 
@@ -387,19 +474,26 @@ Scanning the **leader**, the highest bounty on the map, closes the contract. Clo
 
 **To do:** all 18 doors are unlocked, so it plays as one long walk.
 - **Chasm Leap**: make the crossing 12-13 units so it needs boost. Keep the climb out of the pit so a miss isn't fatal.
+- **It's over budget.** Frame tour 2026-12-13: Crystal Basin 272 ms, Ridge Hall 272, Mushroom Grove 255 (limit 200). Crystal Basin has 5 doors and 4 boxes in an S-shaped room; the other two have 3 enemies each. Drop to 3 doors or 2 enemies, and tour it again when the new creatures go in.
 - A cracked wall or two for side rooms.
 - A door from Warden's Hold or Sump Cavern back to Landing Ridge, opened from inside. It's 10+ rooms back otherwise.
 - It pays half what Syzygy does at a higher danger.
 
-**Story:** in Warden's Hold: "A ship's bell. PENITENT."
+**Unique:** the Scorpion shell, left by the Broodmother.
+
+**Story:** in Warden's Hold: "A brass nameplate. PENITENT."
 
 ### Relay Nine [proposed, small]
 
-**Look:** a needle in empty space. One corridor inside, everything else on the hull: dishes, struts, a long walk along the mast with stars on all sides (`openSky`). Very low gravity.
+**Look:** a needle in empty space. One corridor inside, everything else on the hull: long, narrow, black, and empty. Very low gravity. Open-sky rooms have no ceiling to draw, so outside is the cheapest place in the game.
 
-**Enemies:** suited humans, outside. The first fight in vacuum.
+**Props:** lattice struts along the hull. One dish, at the end of the mast.
+
+**Enemies:** suited humans, outside, one or two at a time with nothing else in the room. The first fight in vacuum.
 
 **Structure:** the airlock map. Three locks, and you can only cross between the inside sections by going outside. About 8 rooms.
+
+**Unique:** the Receiver, in the transmitter room, beside the log.
 
 **Contract:** *Dead Air. Pirate broadcasters have seized the relay. Their taste in music is also actionable.*
 
@@ -407,45 +501,59 @@ Scanning the **leader**, the highest bounty on the map, closes the contract. Clo
 
 ### The Breakers [proposed]
 
-**Look:** a ship graveyard. Three or four wrecks moored together, each a different shape and tilt: a liner, a tug, something military. Reuses the ship and viper meshes outside.
+**Look:** two wrecks moored side by side, told apart by proportion and colour. The liner is wide, low and pale. The tug is tight, tall and rust red. Neither needs furniture: they've been stripped, which is the point of the place.
+
+**Props:** broken hull ribs and slack cable, and one winch. The ship and viper meshes turn up once each, outside.
 
 **Enemies:** humans inside, suited humans on the hulls.
 
-**Structure:** each wreck is 3-5 rooms, joined by airlocks and tethers. Boost gaps between hulls.
+**Structure:** 4-5 rooms in each wreck and three crossings between them. A crossing is one long open-sky room: a ledge, a boost gap, a ledge, an airlock at each end. You go back and forth, and each crossing lands you somewhere new. About 13 rooms.
 
 **Contract:** *The Chop Shop Four. If your ship is missing, it is here. If it is not missing, park elsewhere.*
 
 **Story:** an inventory board: "Penitent: SOLD."
 
-### Tilt Station [proposed]
+### Tilt Station [pool table agreed, rest proposed]
 
-**Look:** a casino. Bright no-combat floor with tables, a bar and bored staff; grubby back rooms behind it. Hosts the pinball championships and the Space Pool Alpha tournament from the ending text.
+**Look:** home of the Space Pool Alpha tournament. The main hall **is** a pool table: one enormous empty green room with a low rail, and doors for pockets. You come in through a corner pocket, a foot tall by comparison.
 
-**Structure:** the front door only gets you the casino floor. The way behind is the service airlock outside. One spectacular room: the inside of a giant pinball table, with bumpers as crates and a ramp.
+**Props:** the balls are the existing sphere item, which is one circle and no lines. Two or three on the table, sitting still, with a cue lying across it. The rack hangs in the workshop.
 
-**Enemies:** humans only. Hired muscle in good chairs.
+**Structure:** about 8 rooms. The front is a closed lobby: "Tournament in progress. Players only." You go round by the service airlock, along the hull, and up through the ball return, a long low tunnel, onto the table. Keep it to 4 pockets, one a corner, so you never see more than two or three at once. Behind the far pocket is the workshop.
 
-**Unique:** the hack squid, in the Sharks' workshop behind the machines. It's how they win. The door that shuts behind you is the first thing you use it on. The first wall laser is here too, sweeping an empty vault.
+**Enemies:** humans only. Two on the table, no cover but the balls. Never more than two in a room.
+
+**Unique:** the hack squid, in the workshop. It's how they win. The door that shuts behind you is the first thing you use it on. The first wall laser is here too, sweeping an empty vault.
 
 **Contract:** *The Pool Sharks. They win every tournament. Nobody has found the bodies of the runners-up.*
 
 ### Cinder [proposed]
 
-**Look:** a refinery on a hot little moon. Dark red, heavy verticals, cranes, pistons, vats.
+**Look:** a refinery on a hot little moon. Dark red and tall. **One machine to a room**, and the machine is the room: a piston, a lift, a block on a chain. Each is a plain box that moves.
 
-**Structure:** the squid and laser map. Every big room has a panel and something that moves. A raised piston is also cover from a beam. Lower the crane to make a step, raise the piston to clear a door, then reuse the same machine from the other side.
+**Props:** pipe elbows and valve wheels. A control panel, which every later use of the squid needs too.
+
+**Structure:** the squid and laser map. Each puzzle room has a panel, one thing that moves, two plain boxes and no enemies. Lower the block to make a step. Raise the piston to clear a door, or to hide behind from a beam. Then come back through the same room from the other side and use the same machine differently. Fights happen in the rooms between.
 
 **Enemies:** humans. Slag crabs if they get made.
+
+**Unique:** the Overcharged coil, behind the hardest machine.
 
 **Contract:** *The Night Shift. They clocked in eleven years ago and have not let anyone clock out.*
 
 ### Hulk Penitent [proposed]
 
-**Look:** DNA prison ship, cut loose and dark. Straight lines, hard edges, cell blocks repeating either side of a spine: the opposite of Zuzax, and cheap to draw. Cell doors all open. All cells empty.
+**Look:** DNA prison ship, cut loose and dark. Straight lines and hard edges, the opposite of Zuzax. It can't show you a thousand cells, so it shows you **the same corridor over and over**: three doors, one number on the wall, every cell empty. Block 3. Block 7. Block 12. The size comes from walking it.
 
-**Enemies:** humans, and Turnkeys still walking their rounds past empty cells. Nobody told them.
+**Props:** cell bars, and one bunk to a cell.
 
-**Structure:** a spine with four spokes, each a gear check, each ending in a switch that opens part of the bridge. Cell block (squid), breached deck (vacsuit), drive shaft (boost), armory (charges). Then the Purser, who sold the ship for parts.
+**Enemies:** humans, and one Turnkey to a corridor, still walking its round. Nobody told it.
+
+**Structure:** about 16 rooms. Two junction rooms with two branches each, so no room needs more than three doors. Each branch is one gear check with a switch at the end that opens part of the bridge: cell blocks (squid), breached deck (vacsuit), drive shaft (boost), armory (charges). Then the Purser, who sold the ship for parts.
+
+Repeating rooms are also quick to author: build one corridor and one cell well, then copy.
+
+**Unique:** the Penitent's bell, on the bridge, behind the Purser. Its line when you take it is the push towards the second ending.
 
 **Contract:** *The Skeleton Crew. Squatters aboard a surplus vessel. Contents of vessel are not your concern.*
 
@@ -453,12 +561,12 @@ Scanning the **leader**, the highest bounty on the map, closes the contract. Clo
 
 ### Port Aphelion [proposed, small]
 
-**Look:** Perihelion's docking bay and office, mirrored and spotless. Same shapes, no crates, nobody telling you to move along. About 6 rooms.
+**Look:** Perihelion's docking bay and office, mirrored and spotless. Same shapes, no crates, nobody telling you to move along. It's meant to be bare, which is why it's unsettling. About 7 rooms.
 
 **Structure:** a no-combat lobby and two ways to clear the debt.
 
 - **Pay.** The last instalment has to be made in person. That's why you come here.
-- **Don't.** Squid the other door. Three lenders, two Turnkeys polished to match the furniture, one very short fight. Everything you've paid them so far is in the safe.
+- **Don't.** Squid the other door. Three offices in a row, one lender in each with one Turnkey, polished to match the door. Everything you've paid them so far is in the safe.
 
 Then back to the ship, and the ending you earned.
 
@@ -522,6 +630,8 @@ In order. The first two unblock everything else.
 11. **Hack squid**: doors, then terminals, then machinery.
 12. **Wall laser.**
 13. **Two endings**, shown when you leave Aphelion.
+14. **Upgrades**: each one lands with its map. The Receiver needs item 1.
+15. ~~Four props per map, loaded with the map.~~ Built.
 
 ## 11. Build order
 
@@ -541,6 +651,8 @@ Every step after 5 makes a complete game bigger, so it can stop anywhere. Until 
 ## 12. Open decisions
 
 - [ ] Where each item is found: charges on Syzygy, boost on Verdan, suit on Tarn, squid on Tilt Station?
+- [ ] The shell and the coil: how strong? Does The Breakers need an item?
+- [ ] Props: which of the proposed set to draw?
 - [ ] The cast: Strider, Scorpion, Skate, Turnkey. Names and bodies.
 - [ ] Jumping while sliding on ice?
 - [ ] Dying: back to how things were when you landed?
@@ -548,6 +660,8 @@ Every step after 5 makes a complete game bigger, so it can stop anywhere. Until 
 
 ### Settled 2026-12-13
 
+- Rooms hold a few objects, a couple of enemies and a few doors. Map ideas have to work within that.
+- Tilt Station's main hall is a giant pool table. No casino.
 - The creditors are behind everything.
 - 10-12 maps. Bigger disk image now, two sides with one flip eventually.
 - Items are found. The shop sells them at silly prices, as adverts.

@@ -7,7 +7,7 @@ than duplicate that order here and let the two drift, this parses bind_tab and
 replays it.
 
 Level PRG payload:
-    overlay_len word, reloc_len word, overlay, reloc dests, then packed map.
+    overlay_len, reloc_len, prop_len words, overlay, reloc dests, the map's props, then packed map.
 
 Packed layout:
     23 bytes  counts header (map_nrooms .. spawn_id, see src/map_bss.asm)
@@ -27,6 +27,7 @@ handed a confident wrong answer.
 from __future__ import annotations
 
 import re
+import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +35,7 @@ OVERLAY = ROOT / "src" / "overlay.asm"
 MAP_BSS = ROOT / "src" / "map_bss.asm"
 
 HDR_LEN = 23
-LEVEL_HDR = 4
+LEVEL_HDR = 6  # overlay_len, reloc_len, prop_len words (tools/mkreloc.py HDR_LEN)
 ENEMY_NTYPES = 4
 ROOM_MAX_TYPES = 2
 
@@ -56,15 +57,14 @@ def header_symbols() -> list[str]:
 
 
 def packed_payload(payload: bytes) -> bytes:
-    """Strip the LoadLevel prefix (overlay_len, reloc_len, overlay, reloc)."""
+    """Strip the LoadLevel prefix (overlay_len, reloc_len, prop_len, overlay, reloc, props)."""
     ov_bin = ROOT / "src" / "overlay.bin"
     if len(payload) < LEVEL_HDR or not ov_bin.is_file():
         return payload
     want = ov_bin.stat().st_size
-    ov, rel = int.from_bytes(payload[0:2], "little"), int.from_bytes(
-        payload[2:4], "little"
-    )
-    body = LEVEL_HDR + ov + rel
+    ov, rel, props = struct.unpack_from("<HHH", payload, 0)
+    want = ov_bin.stat().st_size
+    body = LEVEL_HDR + ov + rel + props
     if ov == want and body <= len(payload):
         return payload[body:]
     return payload

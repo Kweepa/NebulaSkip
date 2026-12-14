@@ -144,7 +144,14 @@ def main() -> None:
           <button type="button" id="btn-item-add" title="Add a prop (non-pickup) item">+ Add</button>
           <button type="button" id="btn-item-remove" class="danger" disabled>Remove</button>
         </div>
+        <h3 class="item-group">Always loaded</h3>
         <div id="item-mesh-list" class="palette-things item-grid"></div>
+        <h3 class="item-group">Per map</h3>
+        <p id="map-prop-warn" class="error" hidden></p>
+        <table class="item-budget" title="Per-map props each map uses (things, doors, cutscene items)">
+          <tbody id="map-prop-body"></tbody>
+        </table>
+        <div id="item-mesh-list-map" class="palette-things item-grid"></div>
       </section>
       <section id="font-left" hidden></section>
       <section id="sprites-left" hidden></section>

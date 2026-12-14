@@ -117,8 +117,69 @@ patch_map_smc
 	lda nlo
 	ora nhi
 	bne .ps
+
+; src_ptr is now at the map's prop records (genitems.prop_records). This code sits in the bank
+; window, so the copy loop runs from PROP_RUN: source in bank 0, destination in segment E or GAME.
+	clc
+	lda load_dest
+	adc #<(OVERLAY_HDR + prop_stub)
+	sta dst_ptr
+	lda load_dest+1
+	adc #>(OVERLAY_HDR + prop_stub)
+	sta dst_ptr+1
+	ldy #prop_stub_n - 1
+.pc
+	lda (dst_ptr),y
+	sta PROP_RUN,y
+	dey
+	bpl .pc
+	jsr PROP_RUN
 	clc
 	rts
+
+; Records: length, dest word, bytes. 0 ends. NMI is off here (LoadLevel).
+prop_stub
+	ldy #0
+	lda (src_ptr),y
+	beq .sdone
+	sta nlo
+	iny
+	lda (src_ptr),y
+	sta dst_ptr
+	iny
+	lda (src_ptr),y
+	sta dst_ptr+1
+	clc
+	lda src_ptr
+	adc #3
+	sta src_ptr
+	bcc +
+	inc src_ptr+1
++
+	ldy #0
+.sb
+	lda (src_ptr),y
+	ldx #PORTB_MAIN
+	stx $d301
+	sta (dst_ptr),y
+	ldx #PORTB_PLAY
+	stx $d301
+	iny
+	cpy nlo
+	bne .sb
+	clc
+	tya
+	adc src_ptr
+	sta src_ptr
+	bcc prop_stub
+	inc src_ptr+1
+	bne prop_stub
+.sdone
+	rts
+prop_stub_n = * - prop_stub
+!if prop_stub_n > 128 or prop_stub_n > PROP_RUN_N {
+	!error "prop_stub too long"
+}
 
 ; +bind_add lines: tools/perroom.py replays packed order from this table.
 ; Stream: field id (bit7 clear, (ptr-room_x)/2) writes bind_cur then adds bind_n.

@@ -3134,6 +3134,7 @@
       "rotating": false,
       "pickup": false,
       "rides": false,
+      "perMap": true,
       "icon": [
         "........",
         "66666666",
@@ -3148,6 +3149,7 @@
     "tree": {
       "rotating": false,
       "pickup": false,
+      "perMap": true,
       "icon": [
         ".....89.",
         ".89.8..9",
@@ -3162,6 +3164,7 @@
     "rock": {
       "rotating": false,
       "pickup": false,
+      "perMap": true,
       "icon": [
         "........",
         "...33...",
@@ -3177,6 +3180,7 @@
       "rotating": false,
       "pickup": false,
       "rides": false,
+      "perMap": true,
       "icon": [
         "........",
         "........",
@@ -3234,6 +3238,7 @@
     "chair": {
       "rotating": false,
       "pickup": false,
+      "perMap": true,
       "icon": [
         "....3e6.",
         "....ee6.",
@@ -3296,6 +3301,7 @@
     "viper": {
       "rotating": false,
       "pickup": false,
+      "perMap": true,
       "icon": [
         "...e3...",
         "..e3333.",
@@ -3325,6 +3331,7 @@
     "brace": {
       "rotating": false,
       "pickup": false,
+      "perMap": true,
       "icon": [
         "99999999",
         "99999999",
@@ -3368,6 +3375,7 @@
       "rotating": false,
       "pickup": false,
       "rides": false,
+      "perMap": true,
       "icon": [
         "........",
         "..1122..",
@@ -3383,6 +3391,7 @@
       "rotating": false,
       "pickup": false,
       "rides": false,
+      "perMap": true,
       "icon": [
         "........",
         "....f...",
@@ -3398,6 +3407,7 @@
       "rotating": false,
       "pickup": false,
       "rides": false,
+      "perMap": true,
       "icon": [
         "........",
         "...888..",

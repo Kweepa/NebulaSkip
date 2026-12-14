@@ -26,6 +26,7 @@
 	jmp stamp_view_e		; E_STAMP_VIEW
 	jmp terminal_run		; E_TERMINAL
 	jmp fill_item_slot		; E_ITEM_SLOT
+!source "item_blob.asm"			; first, so E_ITEM_TAB is fixed
 
 !source "e_stamp.asm"
 !source "e_item.asm"
@@ -37,5 +38,5 @@
 
 seg_e_end = *
 !if seg_e_end > SEG_E_LIMIT {
-	!error "segment E runs past $8000; end=$", seg_e_end
+	!error "segment E runs past E_PROP ($7E50); end=$", seg_e_end
 }

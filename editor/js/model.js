@@ -666,6 +666,8 @@ export const ALL_MESH_KEYS = [...ITEM_MESH_KEYS, ...DOOR_MESH_KEYS];
 export const BUILTIN_ITEM_COUNT = PICKUP_TYPES.length;
 export const ITEM_NAME_MAX = 24;
 export const ITEM_PAGES_MAX = 2;
+/** Per-map props (itemMeta perMap) one map may use. Loaded with the map; tools/genitems.py ITEM_MAP_SLOTS. */
+export const ITEM_MAP_SLOTS = 4;
 /** Offsets into a page blob are one byte. */
 export const ITEM_PAGE_OFFSET_MAX = 255;
 let customItemList = [];
@@ -857,6 +859,9 @@ export function itemMeta(doc, key) {
     pickup: door || fixed ? false : isCustomItem(key) ? (o.pickup == null ? base.pickup : !!o.pickup) : base.pickup,
     // Rides elevator cars (default on, as before the flag existed). Doors / the bump crack never.
     rides: door || fixed ? false : o.rides == null ? base.rides : !!o.rides,
+    // Mesh travels in the map file instead of the game image. Editor items only: the built-ins,
+    // pickups and shipped doors have slots fixed by the asm.
+    perMap: isCustomItem(key) && !o.pickup && o.perMap === true,
     door,
     icon: parseItemIcon(o.icon) ?? base.icon,
     label: isCustomItem(key) ? key : clampItemName(o.label) || base.label,
@@ -878,6 +883,7 @@ export function setItemMeta(doc, key, patch) {
     rotating: door || fixed ? false : !!next.rotating,
     pickup: door || fixed ? false : !!next.pickup,
     ...(!door && !fixed && !next.rides ? { rides: false } : {}),
+    ...(isCustomItem(key) && next.perMap && !next.pickup ? { perMap: true } : {}),
     ...(door !== baseItemMeta(key).door ? { door } : {}),
     ...(icon && !same ? { icon } : {}),
     ...(label && label !== defaultItemLabel(key) ? { label } : {}),
@@ -904,6 +910,7 @@ export function parseItemMetaMap(raw, customList) {
       rotating: door || fixed ? false : o.rotating == null ? base.rotating : !!o.rotating,
       pickup: door || fixed ? false : custom ? !!o.pickup : base.pickup,
       ...(!door && !fixed && o.rides === false ? { rides: false } : {}),
+      ...(custom && !o.pickup && o.perMap === true ? { perMap: true } : {}),
       ...(door !== base.door ? { door } : {}),
       ...(icon ? { icon } : {}),
       ...(label && label !== defaultItemLabel(key) ? { label } : {}),
@@ -1590,9 +1597,25 @@ export function itemMeshStats(mesh) {
 
 export const ITEM_TABLE_MAX = 256;
 
+/** Every mesh key flagged per map. */
+export function perMapKeys(doc) {
+  return itemKeys().filter((k) => itemMeta(doc, k).perMap);
+}
+
+/** Per-map props this map uses: things, doors, cutscene items. Mirrors map_props in tools/genitems.py. */
+export function mapPropKeys(doc, map) {
+  const used = new Set();
+  for (const o of map?.objects || []) {
+    if (o.kind === "pickup") used.add(o.pickup);
+    else if (o.kind === "doorway") used.add(o.doorType);
+  }
+  for (const a of map?.cutscene?.actors || []) if (a.kind === "item") used.add(a.item);
+  return perMapKeys(doc).filter((k) => used.has(k));
+}
+
 /**
- * Mesh blob paging, mirrors tools/genitems.py. Slots in order (built-ins, custom,
- * doors) are packed first-fit into pages. A mesh fits a page while every start
+ * Mesh blob paging, mirrors tools/genitems.py. Always-loaded slots in order (built-ins, custom,
+ * doors) are packed first-fit into pages; per-map props are not in them. A mesh fits a page while every start
  * offset it would get (verts, edges, unique X, unique Z so far) is still <= 255.
  * @returns {{ pages: {nv:number,ne:number,nx:number,nz:number}[], pageOf: Record<string, number>, over: boolean }}
  */
@@ -1601,7 +1624,9 @@ export function itemPagePlan(doc) {
   const defaults = defaultItemMeshes();
   const pages = [];
   const pageOf = {};
+  const mapOnly = new Set(perMapKeys(doc));
   for (const key of allMeshKeys()) {
+    if (mapOnly.has(key)) continue;
     let mesh = items[key];
     if (DOOR_MESH_KEYS.includes(key)) mesh = itemMeshHasGeom(mesh) ? mesh : defaults[key];
     if (!itemMeshHasGeom(mesh)) {
@@ -3539,7 +3564,11 @@ export function mapStats(doc) {
   // MAP_MAX_BYTES, but it is heap like the rest.
   const tuneB = tuneBytes(map.tune);
   const loadBytes = c64Bytes + tuneB + poseBytes;
+  const props = mapPropKeys(doc, map);
+  const overProps = props.length > ITEM_MAP_SLOTS;
   return {
+    props,
+    overProps,
     total,
     byKind,
     c64Bytes,
@@ -3603,6 +3632,7 @@ export function formatMapStats(stats) {
     { text: `${enemies}/${ENEMY_MAX} ${mapKindCountLabel("enemy", enemies)}` },
     { text: `≤${ROOM_MAX_TYPES} types/room` },
     { text: `${edges}/${MESH_EDGE_MAX} edges`, over: edges > MESH_EDGE_MAX },
+    { text: `${stats.props.length}/${ITEM_MAP_SLOTS} map props`, over: stats.overProps },
   ];
 }
 
@@ -3623,7 +3653,8 @@ export function mapKindStatRows(stats) {
 
 export function formatMapLoadTitle(stats) {
   const bits = [`map ${stats.c64Bytes}`, `tune ${stats.tuneBytes ?? 2}`, ...(stats.poseParts || [])];
-  return `${bits.join(" + ")} = ${stats.loadBytes}`;
+  const props = stats.props?.length ? `\nmap props: ${stats.props.map(itemLabel).join(", ")}` : "";
+  return `${bits.join(" + ")} = ${stats.loadBytes}${props}`;
 }
 
 export function activeMap(doc) {

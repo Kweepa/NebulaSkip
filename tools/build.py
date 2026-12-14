@@ -357,7 +357,7 @@ def steps(exe: str) -> list[Step]:
         ),
         Step(
             "genmap",
-            lambda: [TOOLS / "genmap.py", TOOLS / "genambient.py", TOOLS / "genmenutune.py", TOOLS / "genpokey.py", TOOLS / "genenemies.py", TOOLS / "roomgeom.py", ROOT / "src" / "overlay.asm", doc, *enemy_json(), *map_json()],
+            lambda: [TOOLS / "genmap.py", TOOLS / "genitems.py", TOOLS / "genambient.py", TOOLS / "genmenutune.py", TOOLS / "genpokey.py", TOOLS / "genenemies.py", TOOLS / "roomgeom.py", ROOT / "src" / "overlay.asm", doc, *enemy_json(), *map_json()],
             # Map PRGs are rewritten by mkreloc. Counts/sizes are not.
             lambda: [SRC / "map_counts.asm", SRC / "map_sizes.asm", *map_prgs()],
             lambda: tool("genmap.py"),
@@ -557,6 +557,9 @@ def steps(exe: str) -> list[Step]:
             "mkreloc",
             lambda: [
                 TOOLS / "mkreloc.py",
+                TOOLS / "genitems.py",
+                doc,
+                *map_json(),
                 SRC / "mem.asm",
                 SRC / "overlay.bin",
                 ROOT / "overlay.lbl",
@@ -623,6 +626,7 @@ def steps(exe: str) -> list[Step]:
             "gencutscene pack",
             lambda: [
                 TOOLS / "gencutscene.py",
+                TOOLS / "genitems.py",
                 TOOLS / "mapnames.py",
                 SRC / "mem.asm",
                 ROOT / "cutscn.prg",

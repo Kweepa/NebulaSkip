@@ -49,6 +49,9 @@ BP_PICKUP_KEY = [
 ]
 BP_NPICKUP = len(BP_PICKUP_KEY)
 BP_MESH_KEY = BP_PICKUP_KEY + ["lightpost", "barrel"]
+# Per-map props (itemMeta perMap, editor Items tab): their meshes are not in the game image. Each map
+# carries the ones it uses, up to ITEM_MAP_SLOTS, and the load overlay writes them into these slots.
+ITEM_MAP_SLOTS = 4  # keep in sync with editor/js/model.js
 DOOR_MESH_KEY = ["Tech", "Arch", "Tri", "Crack"]
 DOOR_ALIAS = {"tech": "Tech", "arch": "Arch", "tri": "Tri", "crack": "Crack"}
 
@@ -541,6 +544,131 @@ def load_item_meshes() -> tuple[dict, list[str], dict]:
     return items, custom, meta
 
 
+def is_per_map(name: str, custom: list[str], meta: dict) -> bool:
+    """Only editor items can be per map: the built-ins and shipped doors have slots fixed by the asm."""
+    m = meta.get(name)
+    return name in custom and isinstance(m, dict) and m.get("perMap") is True
+
+
+def common_custom(custom: list[str], meta: dict) -> list[str]:
+    return [k for k in custom if not is_per_map(k, custom, meta)]
+
+
+def map_slot_base(custom: list[str], meta: dict) -> int:
+    return len(BP_MESH_KEY) + len(common_custom(custom, meta))
+
+
+def map_props(level: dict, custom: list[str], meta: dict, what: str = "map") -> list[str]:
+    """The per-map props a map uses (things, doors, cutscene items), in slot order.
+    Mirrors mapPropKeys in editor/js/model.js."""
+    used: set[str] = set()
+    for o in level.get("objects") or []:
+        if o.get("kind") == "pickup":
+            used.add(str(o.get("pickup") or "").strip())
+        elif o.get("kind") == "doorway":
+            used.add(str(o.get("doorType") or "").strip())
+    for a in (level.get("cutscene") or {}).get("actors") or []:
+        if isinstance(a, dict) and a.get("kind") == "item":
+            used.add(str(a.get("item") or "").strip())
+    out = [k for k in custom if k in used and is_per_map(k, custom, meta)]
+    if len(out) > ITEM_MAP_SLOTS:
+        raise SystemExit(f"{what}: {len(out)} per-map props (max {ITEM_MAP_SLOTS}): {', '.join(out)}")
+    return out
+
+
+def item_slots(level: dict, what: str = "map") -> dict[str, int]:
+    """Item name -> mesh slot (= TH type = door type) on this map: built-ins, always-loaded editor
+    items, the map's own props, then the shipped doors."""
+    _, custom, meta = load_item_meshes()
+    out = {k: i for i, k in enumerate(BP_MESH_KEY)}
+    for k in common_custom(custom, meta):
+        out[k] = len(out)
+    base = map_slot_base(custom, meta)
+    for i, k in enumerate(map_props(level, custom, meta, what)):
+        out[k] = base + i
+    for i, k in enumerate(DOOR_MESH_KEY):
+        out[k] = out[k.lower()] = base + ITEM_MAP_SLOTS + i
+    return out
+
+
+def cull_radius(c: dict | None) -> int:
+    """Thing cull radius (units, Chebyshev about box+ITEM_BIAS). Worst case over every facing/spin,
+    so draw_world needs no per-frame yaw maths. Min 1 = the old 2x2 foot box."""
+    if not c:
+        return 1
+
+    def s8_abs(v: int) -> int:
+        return abs(v - 256 if v > 127 else v)  # cooked ux/uz are u8-masked
+
+    # A sphere reaches |origin| + r from the centre (r in quarter-units, like ux/uz).
+    r = math.hypot(max(map(s8_abs, c["ux"])), max(map(s8_abs, c["uz"]))) + max((r for _, r in c["sph"]), default=0)
+    return max(1, math.ceil(r / ITEM_POS_Q))
+
+
+def sphere_rows(c: dict | None) -> tuple[list[int], list[int]]:
+    """(origin vertex, radius) bytes of one slot, ITEM_MAX_SPHERES each."""
+    pair = ((c["sph"] if c else []) + [(0, 0)] * ITEM_MAX_SPHERES)[:ITEM_MAX_SPHERES]
+    return [vi for vi, _ in pair], [r for _, r in pair]
+
+
+# The map page in segment E (E_PROP in mem.asm): one array after the other, each sized for
+# ITEM_MAP_SLOTS of the biggest mesh allowed.
+PROP_PAGE = [("ux", ITEM_MAX_UNIQUE), ("uz", ITEM_MAX_UNIQUE), ("vy", ITEM_MAX_VERTS), ("xid", ITEM_MAX_VERTS),
+             ("zid", ITEM_MAX_VERTS), ("col", ITEM_MAX_VERTS), ("ea", ITEM_MAX_LINES), ("eb", ITEM_MAX_LINES)]
+PROP_PAGE_BYTES = sum(n for _, n in PROP_PAGE) * ITEM_MAP_SLOTS
+# Segment E per-slot tables, in item_blob.asm order from E_ITEM_TAB.
+E_TABLES = ["ne", "nx", "nz", "vo", "eo", "uo", "zo", "pg"]
+
+
+def prop_records(level: dict, what: str, resident: dict[str, int], e_tab: int, e_prop: int) -> bytes:
+    """The map's props as copy records for the load overlay: length, address, bytes; a 0 length ends.
+    resident: addresses of the item_* tables in GAME. e_tab / e_prop: E_ITEM_TAB / E_PROP."""
+    items, custom, meta = load_item_meshes()
+    names = map_props(level, custom, meta, what)
+    cooked: list[dict | None] = []
+    for k in names:
+        mesh = items.get(k) or {}
+        ok = (mesh.get("verts") and mesh.get("lines")) or mesh.get("spheres")
+        cooked.append(cook(mesh, k) if ok else None)
+    cooked += [None] * (ITEM_MAP_SLOTS - len(cooked))
+    names += [""] * (ITEM_MAP_SLOTS - len(names))
+    base = map_slot_base(custom, meta)
+    nslots = base + ITEM_MAP_SLOTS + len(DOOR_MESH_KEY)
+    page: dict[str, list[int]] = {k: [] for k, _ in PROP_PAGE}
+    off: dict[str, list[int]] = {k: [] for k in ("vo", "eo", "uo", "zo")}
+    for c in cooked:
+        for k, arr in (("vo", "vy"), ("eo", "ea"), ("uo", "ux"), ("zo", "uz")):
+            off[k].append(len(page[arr]))
+        if c:
+            for k in page:
+                page[k].extend(c[k])
+    out = bytearray()
+
+    def rec(addr: int, vals: list[int]) -> None:
+        if vals:
+            out.extend((len(vals), addr & 0xFF, addr >> 8))
+            out.extend(v & 0xFF for v in vals)
+
+    def col(k: str) -> list[int]:
+        return [c[k] if c else 0 for c in cooked]
+
+    rec(resident["item_nv"] + base, col("nv"))
+    rec(resident["item_rot"] + base, [item_flags(meta, k, True) if k else 0 for k in names])
+    rec(resident["item_cr"] + base, [cull_radius(c) for c in cooked])
+    rec(resident["item_ns"] + base, [len(c["sph"]) if c else 0 for c in cooked])
+    rows = [sphere_rows(c) for c in cooked]
+    rec(resident["item_sv"] + base * ITEM_MAX_SPHERES, [v for r in rows for v in r[0]])
+    rec(resident["item_sr"] + base * ITEM_MAX_SPHERES, [v for r in rows for v in r[1]])
+    for i, k in enumerate(E_TABLES[:7]):
+        rec(e_tab + i * nslots + base, off[k] if k in off else col(k))
+    addr = e_prop
+    for k, n in PROP_PAGE:
+        rec(addr, page[k])
+        addr += n * ITEM_MAP_SLOTS
+    out.append(0)
+    return bytes(out)
+
+
 def main() -> None:
     items, custom, meta = load_item_meshes()
 
@@ -551,7 +679,15 @@ def main() -> None:
                 f"genitems: item {name!r} is flagged pickup but is not in BP_PICKUP_KEY (no grant row in world.asm)"
             )
 
-    item_keys = BP_MESH_KEY + custom
+    # Per-map props get no data here, just ITEM_MAP_SLOTS empty slots the load overlay fills.
+    map_base = map_slot_base(custom, meta)
+    map_keys = [f"map slot {i}" for i in range(ITEM_MAP_SLOTS)]
+    for name in custom:
+        if is_per_map(name, custom, meta):
+            mesh = items.get(name) or {}
+            if (mesh.get("verts") and mesh.get("lines")) or mesh.get("spheres"):
+                cook(mesh, name)  # limits are checked even when no map uses it
+    item_keys = BP_MESH_KEY + common_custom(custom, meta) + map_keys
     ntypes = len(item_keys)
     slot_names = item_keys + DOOR_MESH_KEY
     cooked: list[dict | None] = []
@@ -572,6 +708,9 @@ def main() -> None:
         raise SystemExit(f"genitems: {len(slot_names)} item slots; a door type is 7 bits (DOOR_HIDDEN is bit 7)")
     pages, page_of, offs = pack_pages(cooked, slot_names)
 
+    for i in range(ITEM_MAP_SLOTS):
+        page_of[map_base + i] = len(pages)
+
     nv = [c["nv"] if c else 0 for c in cooked]
     ne = [c["ne"] if c else 0 for c in cooked]
     nx = [c["nx"] if c else 0 for c in cooked]
@@ -581,37 +720,16 @@ def main() -> None:
     uo = [o[2] for o in offs]
     zo = [o[3] for o in offs]
     rot = [item_flags(meta, k, k in custom) for k in item_keys] + [0] * len(DOOR_MESH_KEY)
-    # Thing cull radius (units, Chebyshev about box+ITEM_BIAS). Worst case over every facing/spin,
-    # so draw_world needs no per-frame yaw maths. Min 1 = the old 2x2 foot box.
-    def s8_abs(v: int) -> int:
-        return abs(v - 256 if v > 127 else v)  # cooked ux/uz are u8-masked
-
-    # A sphere reaches |origin| + r from the centre (r in quarter-units, like ux/uz).
-    cr = [
-        max(
-            1,
-            math.ceil(
-                (
-                    math.hypot(max(map(s8_abs, c["ux"])), max(map(s8_abs, c["uz"])))
-                    + max((r for _, r in c["sph"]), default=0)
-                )
-                / ITEM_POS_Q
-            ),
-        )
-        if c
-        else 1
-        for c in cooked
-    ]
+    cr = [cull_radius(c) for c in cooked]
     # Spheres: count per slot, then (hidden or shared) origin vertex index and radius, two per
     # slot (index slot*2 + i). item_spheres reads these after stroke_mesh.
     ns = [len(c["sph"]) if c else 0 for c in cooked]
     sv: list[int] = []
     sr: list[int] = []
     for c in cooked:
-        pair = (c["sph"] if c else []) + [(0, 0)] * ITEM_MAX_SPHERES
-        for vi, r in pair[:ITEM_MAX_SPHERES]:
-            sv.append(vi)
-            sr.append(r)
+        vis, rs = sphere_rows(c)
+        sv += vis
+        sr += rs
 
     blob_names = ("ux", "uz", "vy", "xid", "zid", "col", "ea", "eb")
     parts = [
@@ -620,6 +738,7 @@ def main() -> None:
         f"ITEM_BIAS	= {ITEM_BIAS}",
         f"ITEM_DOOR_BASE	= {ntypes}",
         f"ITEM_NSLOTS	= {len(slot_names)}",
+        f"ITEM_MAP_BASE	= {map_base}			; {ITEM_MAP_SLOTS} per-map prop slots, filled at level load (overlay.asm)",
         f"ITEM_NPAGES	= {len(pages)}",
         f"ITEM_FL_ROT	= {ITEM_FL_ROT}",
         f"ITEM_FL_RIDE	= {ITEM_FL_RIDE}",
@@ -658,14 +777,23 @@ def main() -> None:
         for pi, pg in enumerate(pages):
             blob.append(btable(f"item_{b}_{pi}", pg[b] or [0]).rstrip())
     blob.append("")
+    blob.append("; last page = the map's own props (E_PROP, mem.asm), written by the load overlay")
+    at = 0
+    for b, n in PROP_PAGE:
+        blob.append(f"item_{b}_{len(pages)}	= E_PROP + {at}")
+        at += n * ITEM_MAP_SLOTS
+    blob.append(f"!if E_PROP_N != {at} {{\n\t!error \"E_PROP_N must be {at}\"\n}}")
+    blob.append("!if item_ne != E_ITEM_TAB {\n\t!error \"E_ITEM_TAB must be \", item_ne\n}")
+    blob.append("")
     for b in blob_names:
-        lo = ",".join(f"<item_{b}_{pi}" for pi in range(len(pages)))
-        hi = ",".join(f">item_{b}_{pi}" for pi in range(len(pages)))
+        lo = ",".join(f"<item_{b}_{pi}" for pi in range(len(pages) + 1))
+        hi = ",".join(f">item_{b}_{pi}" for pi in range(len(pages) + 1))
         blob.append(f"pg_{b}_lo\n\t!byte {lo}")
         blob.append(f"pg_{b}_hi\n\t!byte {hi}")
     blob.append("")
     BLOB.write_text("\n".join(blob), encoding="utf-8")
     n_custom = sum(1 for c in cooked[:ntypes] if c)
+    custom = common_custom(custom, meta)
     print(
         f"Wrote {OUT.relative_to(ROOT)}: {n_custom} item meshes ({len(custom)} custom) "
         f"+ {len(DOOR_MESH_KEY)} door meshes, {len(pages)} page(s)"
