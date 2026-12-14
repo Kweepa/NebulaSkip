@@ -9,13 +9,13 @@ ITEM_FL_RIDE	= 2
 
 ; Resident: indexed by th_cull_hit, item_pick_rot and the nv = 0 fallbacks.
 item_nv
-	!byte 12,12,5,7,10,10,5,8,7,5,7,8,8,6,10,10
+	!byte 12,12,8,7,10,10,5,8,7,7,7,8,8,6,10,10
 	!byte 12,12,10,9,6,10,3,5,5,1,9,8,8,6,7,9
 	!byte 5,4,4,3,10
 ; per-slot flags: ITEM_FL_ROT = yaw-spins about box+ITEM_BIAS (editor Rotating flag),
 ; ITEM_FL_RIDE = carried by an elevator car it stands on (editor Rides lifts flag)
 item_rot
-	!byte 3,3,3,3,3,3,3,3,3,2,3,3,3,2,2,2
+	!byte 3,3,3,3,3,3,3,3,3,3,3,3,3,2,2,2
 	!byte 2,0,2,2,0,2,3,0,0,2,2,0,2,0,0,0
 	!byte 0,0,0,0,0
 ; thing frustum-cull half-extent in units about box+ITEM_BIAS (th_cull_hit)
@@ -30,7 +30,7 @@ item_ns
 	!byte 0,0,0,0,0
 item_sv
 	!byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
-	!byte 0,0,4,0,6,0,0,0,0,0,0,0,0,0,0,0
+	!byte 0,0,6,0,6,0,0,0,0,0,0,0,0,0,0,0
 	!byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 	!byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 	!byte 0,0,0,0,0,0,0,0,0,0
