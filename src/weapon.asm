@@ -89,6 +89,8 @@ init_weapon_hw
 	sta splat_vx
 	sta splat_vy
 	sta splat_col
+	sta splat_anch
+	sta splat_trk			; only inc/dec'd elsewhere: power-on garbage would stick
 	lda #$ff
 	sta emuz_pending
 	sta bite_splat_i

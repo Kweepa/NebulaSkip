@@ -107,6 +107,8 @@ main
 	jsr rig_poll				; scan gear near a bounty corpse: prompt / scan screen
 	jsr apply_cheats
 	jsr update_weapon
+	lda player_hp				; shot a barrel too close: update_fall must not
+	beq .md_hud				; land the eye before death_cam drops it
 	jsr apply_move_world
 	jsr maybe_room_palette
 	jsr maybe_stream_room			; after movement, before the next draw

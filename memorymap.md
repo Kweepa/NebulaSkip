@@ -113,7 +113,8 @@ Caps used by the mesh path: **16 verts**, **32 edges**, **6 unique world X** and
 | `$0400`–`$050D` | 270 | Map header + SoA pointers (`map_bss.asm`; `bind_map`). `$0417` unused. `$050E`–`$0523` free |
 | `$0524`–`$06D4` | 433 | Play BSS (enemy/pose pointers, streamed-SFX state; `$056A`–`$06D4` free) |
 | `$06D5`–`$0700` | 44 | PAL hue tables (`a8_pal_hue`, `a8_hue_lo`), then boot scratch (`$06F0`+) |
-| `$0701`–`$084F` | 335 | Boot-loaded immutable enemy metadata (`enemydata.prg`) |
+| `$0701`–`$077F` | 127 | Boot-loaded immutable enemy metadata (`enemydata.prg`) |
+| `$0780`–`$079E` | 31 | Knockback and damage source (`kb_dp`..`dmg_sz`); free from there to `$084F` |
 | `$0850`–`$085F` | 16 | Streamed AI entry pointers and fused-bank base pointers (4 types each) |
 | `$0860`–`$0876` | 23 | Custom-skeleton BSS and quick-save latches |
 | `$0877`–`$08F8` | 130 | Free during play |
@@ -135,7 +136,8 @@ Caps used by the mesh path: **16 verts**, **32 edges**, **6 unique world X** and
 | `$0568`–`$0569` | 2 | `enter_wait_l` / `enter_wait_h` |
 | `$056A`–`$06D4` | 363 | `play_bss_free` — unused (up to `a8_pal_hue`) |
 | `$06D5`–`$0700` | 44 | `a8_pal_hue` / `a8_hue_lo` PAL tables (must stay below `$06F0`), then boot scratch |
-| `$0701`–`$084F` | 335 | immutable enemy metadata (`ENEMY_DATA_BASE`..`ENEMY_DATA_LIMIT`) |
+| `$0701`–`$077F` | 127 | immutable enemy metadata (`ENEMY_DATA_BASE`..`ENEMY_DATA_LIMIT`) |
+| `$0780`–`$079E` | 31 | Knockback and damage source (`kb_dp`..`dmg_sz`); free from there to `$084F` |
 | `$0850`–`$085F` | 16 | streamed AI entry and fused-bank pointers (`AI_ENTRY_*`, `AI_BANK_*`) |
 | `$0860`–`$0870` | 17 | custom-skeleton BSS (`skel_nv`, `skel_ne`, `skel_base_*`, `skel_mul_n`) |
 | `$0871`–`$0876` | 6 | quick-save latches (`in_qsave` … `ut_end`) |

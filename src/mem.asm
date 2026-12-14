@@ -289,9 +289,23 @@ ENEMY_DATA_BASE	= $0701			; boot-loaded enemy_data_blob.asm
 ; Pose prefix copied into one of two resident rows. Offsets match genenemies.py.
 META_STAND_START	= 0
 META_ROW		= 50
+; Knockback and damage source (enemy.asm). Free RAM between the enemy tables and AI_ENTRY_LO.
+KB_BSS		= $0780
+kb_dp		= KB_BSS			; ENEMY_MAX: push octant << 5 | pending push 0..31
+kb_acc_l	= kb_dp + ENEMY_MAX		; push tick accumulator ms
+kb_acc_h	= kb_acc_l + 1
+kb_any		= kb_acc_h + 1			; 1 = some enemy has a pending push
+kb_tmp		= kb_any + 1
+dmg_mode	= kb_tmp + 1			; bit0 push this damage, bit7 source is dmg_sx/dmg_sz (else the player)
+dmg_sx		= dmg_mode + 1			; damage source (int world X/Z), set per damage_enemy call
+dmg_sz		= dmg_sx + 1
+KB_BSS_END	= dmg_sz + 1
 AI_ENTRY_LO	= $0850			; streamed AI entry pointer per enemy type
 AI_ENTRY_HI	= AI_ENTRY_LO + ENEMY_PTR_N
-ENEMY_DATA_LIMIT	= AI_ENTRY_LO
+ENEMY_DATA_LIMIT	= KB_BSS
+!if  KB_BSS_END > AI_ENTRY_LO {
+	!error "knockback BSS overlaps the AI entry table"
+}
 AI_BANK_LO	= AI_ENTRY_HI + ENEMY_PTR_N	; base of complete fused bank per type
 AI_BANK_HI	= AI_BANK_LO + ENEMY_PTR_N
 AI_LOW_END	= AI_BANK_HI + ENEMY_PTR_N
@@ -565,6 +579,8 @@ DEMON_MELEE_R	= 4		; claw Chebyshev
 SHOT_Z_MAX	= 32			; view-Z high max range
 SHOT_MID_H	= 3			; mid-body Y above feet (≈ ENEMY_CULL_H/2)
 PISTOL_DMG_MAX	= 16			; (rnd >> 4) + 1
+PISTOL_PUSH_DMG	= 14			; rolls from here up knock the enemy back one cell
+BARREL_PREF_Z	= 2			; barrel wins unless an enemy is > this CAM_ZH nearer
 PISTOL_HIT_X	= 12			; SquareDoom aim cols 18..22 on a 40-col view
 PISTOL_FIRE_MS	= 600			; 30 ticks × 20 ms
 
@@ -712,6 +728,7 @@ RKT_SPEED_PL		= 64			; player horizontal
 RKT_LIFE_MS		= 5000
 RKT_DMG_BASE		= 16			; splash 16 + (rnd & 31)
 RKT_RAD		= 8
+RKT_PL_STEP		= 6			; splash on the player: 6 a cell inside RKT_RAD
 RKT_HIT_R		= 1
 BARREL_CHAIN_MS		= 256		; gap so the previous burst is visible
 RKT_WRIST_L		= 5			; skeleton "Wrist L"

@@ -215,7 +215,7 @@ eu_next
 .eu_done
 	lda #0
 	sta gunshot_wake
-	rts
+	jmp enemy_push_tick
 
 ; ------------------------------------------------------------------
 ; Advance one anim frame for all non-gone enemies; handle one-shot ends.
@@ -1523,6 +1523,7 @@ damage_enemy
 	bcc .de_hp
 	jmp .de_rts
 .de_hp
+	jsr kb_hit
 	lda en_hp,x
 	sec
 	sbc hit_dmg
@@ -1557,9 +1558,215 @@ damage_enemy
 	lda #CUE_WINCE
 	jmp enemy_play_cue
 .de_kill
+	jsr kb_face
 	jmp kill_enemy
 .de_rts
 	rts
+
+; Knockback: 7 push units = one cell, one cell per KB_TICK_MS, so a full push (31 -> 4
+; cells) takes about 500 ms. Independent of animation and of approach steps.
+KB_TICK_MS = 125
+KB_COST = 7
+
+; No pushes pending. Level load, room change, quickload.
+kb_clear
+	ldx #ENEMY_MAX - 1
+	lda #0
+-	sta kb_dp,x
+	dex
+	bpl -
+	sta kb_any
+	sta dmg_mode
+	rts
+
+; X = enemy_idx. Resolves the damage source and queues a push (dmg_mode bit0).
+kb_hit
+	lda dmg_mode
+	bmi +
+	lda cam_xh
+	sta dmg_sx
+	lda cam_zh
+	sta dmg_sz
++	lda dmg_mode
+	and #1
+	beq .kh_rts
+	ldx enemy_idx
+	sec
+	+lda_mx en_x
+	sbc dmg_sx
+	sta rot0
+	sec
+	+lda_mx en_z
+	sbc dmg_sz
+	sta rot1
+	ora rot0
+	beq .kh_rts
+	jsr atan2_yaw
+	clc
+	adc #16
+	and #$e0
+	pha
+	ldx enemy_idx
+	lda kb_dp,x
+	and #$1f
+	sta kb_tmp
+	lda hit_dmg
+	lsr
+	clc
+	adc kb_tmp
+	cmp #32
+	bcc +
+	lda #31
++	sta kb_tmp
+	pla
+	ora kb_tmp
+	sta kb_dp,x
+	lda kb_any
+	bne .kh_rts
+	sta kb_acc_l
+	sta kb_acc_h
+	lda #1
+	sta kb_any
+.kh_rts
+	ldx enemy_idx
+	rts
+
+; Killed: face the damage source (kb_hit resolved dmg_sx/dmg_sz).
+kb_face
+	ldx enemy_idx
+	sec
+	lda dmg_sx
+	+sbc_mx en_x
+	sta rot0
+	sec
+	lda dmg_sz
+	+sbc_mx en_z
+	sta rot1
+	ora rot0
+	beq +
+	jsr atan2_yaw
+	ldx enemy_idx
+	+sta_mx en_rot
++	ldx enemy_idx
+	rts
+
+; A = damage, X = enemy. Blast at ent_wx/ent_wz (barrel, any splash): pushes.
+damage_enemy_blast
+	pha
+	lda ent_wx
+	sta dmg_sx
+	lda ent_wz
+	sta dmg_sz
+	lda #$81
+	sta dmg_mode
+	pla
+	jsr damage_enemy
+	lda #0
+	sta dmg_mode
+	rts
+
+enemy_push_tick
+	lda kb_any
+	beq .pt_rts
+	clc
+	lda kb_acc_l
+	adc dt_ms
+	sta kb_acc_l
+	lda kb_acc_h
+	adc dt_msh
+	sta kb_acc_h
+.pt_lp
+	lda kb_acc_h
+	bne .pt_go
+	lda kb_acc_l
+	cmp #KB_TICK_MS
+	bcc .pt_rts
+.pt_go
+	sec
+	lda kb_acc_l
+	sbc #KB_TICK_MS
+	sta kb_acc_l
+	lda kb_acc_h
+	sbc #0
+	sta kb_acc_h
+	jsr enemy_push_pass
+	lda kb_any
+	bne .pt_lp
+	sta kb_acc_l
+	sta kb_acc_h
+.pt_rts
+	rts
+
+; One cell for every enemy with a pending push. Clears kb_any when none are left.
+enemy_push_pass
+	lda #0
+	sta kb_any
+	tax
+.pp_lp
+	cpx map_nenemies
+	bcc .pp_go
+	rts
+.pp_go
+	lda kb_dp,x
+	and #$1f
+	beq .pp_n
+	cmp #KB_COST
+	bcs .pp_try
+	lda kb_dp,x			; remainder under one cell: drop it
+	and #$e0
+	sta kb_dp,x
+	jmp .pp_n
+.pp_try
+	lda en_state,x
+	cmp #EN_GONE
+	beq .pp_zero
+	+lda_mx en_room
+	cmp room_idx
+	bne .pp_n			; not in play: keep it pending
+	lda kb_dp,x
+	sec
+	sbc #KB_COST
+	sta kb_dp,x
+	stx enemy_idx
+	lda kb_dp,x
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	tay
+	clc
+	+lda_mx en_x
+	adc en_dx,y
+	sta col_x
+	clc
+	+lda_mx en_z
+	adc en_dz,y
+	sta col_z
+	jsr enemy_pos_ok
+	ldx enemy_idx
+	bcc .pp_zero			; blocked: stop pushing
+	lda col_x
+	+sta_mx en_x
+	lda col_z
+	+sta_mx en_z
+	lda proc_tmp2
+	+sta_mx en_y
+	jsr enemy_clamp_room
+	ldx enemy_idx
+	lda kb_dp,x
+	and #$1f
+	cmp #KB_COST
+	bcc .pp_zero			; under one cell: drop it, the next hit starts clean
+	lda #1
+	sta kb_any
+	jmp .pp_n
+.pp_zero
+	lda #0
+	sta kb_dp,x
+.pp_n
+	inx
+	jmp .pp_lp
 
 ; A = ceiling (>= 1). Returns A uniform in 1..ceiling. Uses rot1.
 ; Ceiling 1 stays 1. Remainder matches pick_var_n (0..n−1), then +1.
@@ -1583,9 +1790,11 @@ rnd_mod_rot1
 +	rts
 
 ; ------------------------------------------------------------------
-; Pistol hitscan: mid-body project → |sx−SCREEN_CX| ≤ PISTOL_HIT_X (no
-; screen-Y gate; height auto-aims). One bullet at the closest body — enemy,
-; barrel or shootable switch — in z 0..SHOT_Z_MAX-1, flat 1..PISTOL_DMG_MAX.
+; Pistol hitscan: mid-body project → |sx−SCREEN_CX| ≤ PISTOL_HIT_X, or the
+; body's half-width (enemy_block_r) covers the look ray, the wider of the two
+; up close (no screen-Y gate; height auto-aims). One bullet at the closest
+; body — enemy, barrel or shootable switch — in z 0..SHOT_Z_MAX-1, flat
+; 1..PISTOL_DMG_MAX.
 ; Blood splat on a hit; wall splat on a miss.
 pistol_hitscan
 	lda #$ff
@@ -1664,7 +1873,15 @@ pistol_hitscan
 	adc #1
 .sh_xabs
 	cmp #PISTOL_HIT_X + 1
+	bcc .sh_xok
+	ldx enemy_idx			; outside the band: |view x| < enemy_block_r?
+	jsr ldy_slot
+	lda CAM_XH
+	bpl +
+	eor #$ff
++	cmp enemy_block_r,y
 	bcs .sh_n
+.sh_xok
 	lda shot_hit_i
 	cmp #$ff
 	beq .sh_set
@@ -1687,8 +1904,16 @@ pistol_hitscan
 	ldx shot_hit_i
 	cpx #$ff
 	beq .sh_th_win
-	cpy shot_hit_z
-	bcs .sh_sw			; enemy closer or tie
+	tax				; X = barrel
+	tya
+	sec
+	sbc #BARREL_PREF_Z
+	bcc .sh_th_winx			; barrel within slack of the camera
+	cmp shot_hit_z
+	beq .sh_th_winx
+	bcs .sh_sw			; enemy more than BARREL_PREF_Z nearer
+.sh_th_winx
+	txa
 .sh_th_win
 	sta shot_th
 	sty shot_hit_z
@@ -1733,7 +1958,13 @@ pistol_hitscan
 	jsr roll_upto
 	ldx shot_hit_i
 	stx enemy_idx
-	jsr damage_enemy
+	cmp #PISTOL_PUSH_DMG
+	bcc +
+	ldy #1				; push, source = the player
+	sty dmg_mode
++	jsr damage_enemy
+	lda #0
+	sta dmg_mode
 	jsr hit_splat
 	jmp .sh_fired
 .sh_miss

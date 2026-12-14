@@ -5,6 +5,7 @@
 !zone rocket
 
 init_rockets
+	jsr kb_clear
 	ldx #RKT_MAX - 1
 	lda #0
 .ig
@@ -604,7 +605,7 @@ rkt_splash
 	ldx #0
 .gsp_lp
 	cpx	map_nenemies
-	bcs .gsp_rts
+	bcs .gsp_pl
 	stx enemy_idx
 	lda en_state,x
 	cmp #EN_DYING
@@ -626,13 +627,41 @@ rkt_splash
 	clc
 	adc #RKT_DMG_BASE
 	ldx enemy_idx
-	jsr damage_enemy
+	jsr damage_enemy_blast
 .gsp_n
 	ldx enemy_idx
 	inx
 	bne .gsp_lp
+; The player: RKT_PL_STEP a cell inside RKT_RAD (Doom's linear falloff), through
+; skill, armour and god mode like any other hit.
+.gsp_pl
+	lda room_idx
+	cmp blast_room
+	bne .gsp_rts
+	lda cam_xh
+	sta pv0
+	lda cam_yh
+	sec
+	sbc #EYE_HEIGHT
+	sta pv1
+	lda cam_zh
+	sta pv2
+	jsr rkt_cheby
+	eor #$ff
+	sec
+	adc #RKT_RAD			; RKT_RAD - d; C=0 past it
+	bcc .gsp_rts
+	beq .gsp_rts
+	asl
+	sta nlo
+	asl
+	adc nlo				; x RKT_PL_STEP
+	jmp take_damage
 .gsp_rts
 	rts
+!if RKT_PL_STEP != 6 {
+	!error "rkt_splash multiplies by 6"
+}
 
 ; Player-owned only (caller is rkt_hit_enemies). Overlap consumes the
 ; rocket with its own splash, then detonates the barrel. Not rkt_explode:

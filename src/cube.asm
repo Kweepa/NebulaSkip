@@ -707,7 +707,10 @@ cube_clip
 .work
 	lda VOC,x
 	and VOC,y
-	bne .next			; same outside side, or both behind
+	beq +
+	bpl .next			; same outside side
+	jmp .behind
++
 	stx ei0
 	sty ei1
 	lda VOC,x
@@ -865,6 +868,90 @@ cube_clip
 	lda div_n1
 	adc CAM_XH,x
 	sta nhi
+	rts
+
+; Both endpoints behind ZCLIP. A vertical edge 1/8 to 1 unit ahead (a crate
+; corner at the eye) still crosses the view: project it with everything * 8.
+.behind
+	stx ei0
+	sty ei1
+	lda (col_ptr),y			; vertical: the same XZ column
+	sta cur_col
+	txa
+	tay
+	lda (col_ptr),y
+	cmp cur_col
+	bne .bh_no
+	lda CAM_ZH,x
+	bne .bh_no
+	sta nhi
+	lda CAM_Z,x
+	cmp #32
+	bcc .bh_no
+	sta nlo
+	jsr .bh_x8
+	lda nlo
+	sta z_eye
+	lda nhi
+	sta z_eye_h
+	jsr .invz
+	lda ei0
+	ldx #0
+	jsr .bh_end
+	lda ei1
+	ldx #4
+	jsr .bh_end
+	jmp .cs
+.bh_no
+	jmp .next
+
+; A = vertex, X = its ox/oy slot (0/4): projected, outcode set.
+.bh_end
+	stx nc_s
+	pha
+	tax
+	jsr .bh_proj
+	ldx nc_s
+	sta ox0h,x
+	lda nlo
+	sta ox0l,x
+	pla
+	ora #CAM_Y - CAM_X
+	tax
+	jsr .bh_proj
+	ldx nc_s
+	sta oy0h,x
+	lda nlo
+	sta oy0l,x
+	jmp .mkoc
+
+; CAM_X,x limited to +-256 (further out is off the screen at z < 256), * 8,
+; projected -> nlo:nhi, A = nhi.
+.bh_proj
+	lda CAM_X,x
+	sta nlo
+	lda CAM_XH,x
+	beq .bh_in
+	cmp #$ff
+	beq .bh_in
+	asl
+	lda #0
+	sta nlo
+	lda #1
+	bcc .bh_in
+	lda #$ff
+.bh_in
+	sta nhi
+	jsr .bh_x8
+	jsr .cam_to_proj
+	lda nhi
+	rts
+.bh_x8
+	ldy #3
+-	asl nlo
+	rol nhi
+	dey
+	bne -
 	rts
 
 ; C=0 accept (ox/oy inside), C=1 reject. oc0/oc1 preloaded by caller;
