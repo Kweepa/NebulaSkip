@@ -3433,7 +3433,6 @@
       "dir": 1,
       "roomId": "4f7d9b08-c0f7-4e59-b315-35ecb7b2a53b",
       "pickup": "brace",
-      "rot": 0,
       "scale": 2
     },
     {
@@ -3535,7 +3534,6 @@
       "dir": 1,
       "roomId": "019a7a73-cb20-4d95-a811-e7a0b5df8375",
       "pickup": "brace",
-      "rot": 0,
       "scale": 2
     },
     {
@@ -3577,6 +3575,7 @@
     "roomId": "9fed29f6-53ea-47ba-ab55-24985fa30c86",
     "duration": 3.5,
     "starfield": true,
+    "starSky": false,
     "starSeed": 49082,
     "hideRoom": true,
     "actors": [

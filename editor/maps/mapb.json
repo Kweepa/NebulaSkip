@@ -197,7 +197,7 @@
       "face": "+z",
       "axis": "z",
       "dir": 1,
-      "name": "Acid Pit",
+      "name": "Roadie Run",
       "a8Bg": 196,
       "shape": "S",
       "rx": 0,
@@ -254,6 +254,7 @@
     "roomId": "deb971b2-13cf-40c0-a1de-8a2510f9587e",
     "duration": 4,
     "starfield": true,
+    "starSky": true,
     "starSeed": 37213,
     "hideRoom": false,
     "actors": [

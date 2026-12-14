@@ -2251,6 +2251,7 @@
     "roomId": "b307fac6-69d9-40e2-b957-ed4e0432abd6",
     "duration": 4,
     "starfield": false,
+    "starSky": false,
     "starSeed": 44257,
     "hideRoom": false,
     "actors": [
