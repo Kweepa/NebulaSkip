@@ -335,7 +335,7 @@ QS_LATCH_END	= ut_end + 1
 ; QS_OVL, above the three context pages a8_ctx_save parks at the top of the
 ; draw bitmap, run with the screen blanked (den_arm = 1), and wiped after.
 QSAVE_N		= 5
-QSAVE_SEC	= 1036
+QSAVE_SEC	= 2876
 QS_OVL		= $7900			; in bank 0: code 1081 B + qso_buf 640 B, ends by $8000
 QS_OVL_LIMIT	= $8000
 !if  QS_LATCH_END > RB_CELL {

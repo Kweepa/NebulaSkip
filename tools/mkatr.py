@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "nebula.atr"
 
 SECTOR = 128
-SECTORS = 1040
+SECTORS = 2880  # 360K single image; stock 1050 is 1040 (plan: two 1040 sides, game_design.md)
 DIR_SEC = 20
 DIR_SECS = 4
 ENTRY = 16
