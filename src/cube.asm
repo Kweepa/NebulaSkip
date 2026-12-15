@@ -2094,11 +2094,15 @@ enemy_muzzle_want
 	bne .emw_no
 	jsr enemy_get_class
 	bne .emw_no
-	cpy #ENT_PINKY
+	cpy #ENT_STRIDER
 	beq .emw_no			; bite — no muzzle
-	cpy #ENT_BARON
+	cpy #ENT_SKATE
+	beq .emw_no
+	cpy #ENT_TURNKEY
 	beq .emw_kind
-	cpy #ENT_IMP
+	cpy #ENT_MOTH
+	beq .emw_kind
+	cpy #ENT_SCORPION
 	bne .emw_ff
 .emw_kind
 	lda atk_kind,x

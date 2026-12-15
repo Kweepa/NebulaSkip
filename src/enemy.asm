@@ -248,14 +248,8 @@ enemy_anim_step
 +
 .eas_step
 	+lda_mx en_type
-	cmp #ENT_HUMAN
-	beq .eas_slow
-	cmp #ENT_BARON
-	beq .eas_slow
-	cmp #ENT_PINKY
-	beq .eas_slow
-	cmp #ENT_IMP
-	bne .eas_frame
+	cmp #ENEMY_NTYPES
+	bcs .eas_frame			; every type today is Doom-paced
 .eas_slow
 	lda doom_anim_ph
 	beq .eas_nx			; Doom types advance every other ANIM_MS
@@ -565,8 +559,10 @@ select_dodge_dir
 	; Grunt too close: prefer away (swap toward↔away, rebuild diag)
 	ldx enemy_idx
 	+ldy_mx en_type
-	cpy #ENT_BARON
-	beq .sdd_zig			; baron closes, doesn't back off
+	cpy #ENT_TURNKEY
+	beq .sdd_zig			; turnkey closes, doesn't back off
+	cpy #ENT_MOTH
+	beq .sdd_zig			; nor does the moth (it holds off in its own AI)
 	jsr enemy_chebyshev
 	cmp #GRUNT_BACKOFF + 1
 	bcs .sdd_zig
@@ -1099,6 +1095,9 @@ enemy_try_step
 ; Clamp en_x/z: matching-top rb if standing in one, else room collider.
 enemy_clamp_room
 	ldx enemy_idx
+	+lda_mx en_type
+	cmp #ENT_MOTH
+	beq .ecr_rts			; hovers: pos_ok's room inset is its only bound
 	+lda_mx en_x
 	sta col_x
 	+lda_mx en_z
@@ -1275,8 +1274,13 @@ enemy_pos_ok
 
 ; Dest walkable ≤ en_y+STEP_UP (rc floor, crate top, solid plat).
 ; C=1 if |proc_tmp2 − en_y| ≤ STEP_UP. Leaves dest Y in proc_tmp2.
+; Moth hovers: any floor below at any depth, nothing topping out between its feet
+; and EYE_HEIGHT. proc_tmp2 = en_y, so callers that store it keep the height.
 enemy_floor_ok
 	ldx enemy_idx
+	+lda_mx en_type
+	cmp #ENT_MOTH
+	beq .efl_hover
 	clc
 	+lda_mx en_y
 	adc #STEP_UP
@@ -1303,10 +1307,31 @@ enemy_floor_ok
 .efl_yes
 	sec
 	rts
+.efl_hover
+	clc
+	+lda_mx en_y
+	adc #EYE_HEIGHT
+	sta fb_probe_y
+	jsr floor_below
+	bcc .efl_no
+	ldx enemy_idx
+	+lda_mx en_y
+	cmp proc_tmp2
+	bcc .efl_no			; a top above its feet: crate, step or ledge in the way
+	sta proc_tmp2
+	sec
+	rts
 
 ; If standing in a matching-top rb, dest must lie in one (inset 1).
 ; col_x/z is the dest; the standing test uses en_x/en_z.
 enemy_cutout_ok
+	ldx enemy_idx
+	+lda_mx en_type
+	cmp #ENT_MOTH
+	bne .eco_walk
+	sec				; moth: floor boxes don't confine it, so it crosses holes
+	rts
+.eco_walk
 	lda col_x
 	sta proc_tmp4
 	lda col_z

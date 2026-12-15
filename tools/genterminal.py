@@ -3,7 +3,8 @@
 
 shop.csv      name, description, price[, map, remote door tag] (no header; the door tag is baked by
               genmap.py: buying the item unlocks that remote door on that map)
-bounties.csv  name, description, issuer, difficulty, map[, remote door tag] (no header; map is mapa..mapz;
+bounties.csv  name, description, issuer, difficulty, map, scans[, remote door tag] (no header; map is mapa..mapz;
+              scans = targets scanned, on any map, before the contract is on offer: 0 = from the start;
               the door tag is baked by genmap.py: accepting unlocks that remote door on that map)
 
 Descriptions are word-wrapped here to <= DESC_LINES lines of DESC_COLS chars
@@ -44,7 +45,8 @@ DESC_LINES = 5
 NAME_MAX = 22
 GREET_LINES = 4  # rows 4..7, above the menu
 GREET_COLS = 30  # indented one column
-MAX_ITEMS = 6  # rows 3..9 incl. the return row; the screen does not scroll yet
+MAX_ITEMS = 16  # 16-bit masks (bounty_acc, bounty_done, shop_owned); lists longer than the screen scroll
+START_MIN = 2  # contracts on offer from the start
 DIFFS = ["low", "medium", "high"]  # shown under the "danger" header
 DIFF_ALIAS = {"easy": "low", "hard": "high"}
 BITS_MAX = 9999  # keep equal to BITS_MAX in src/mem.asm
@@ -82,7 +84,7 @@ def rows(path, ncols):
     if not out:
         die(f"{path.name} has no rows")
     if len(out) > MAX_ITEMS:
-        die(f"{path.name} has {len(out)} rows (max {MAX_ITEMS}; the screen does not scroll yet)")
+        die(f"{path.name} has {len(out)} rows (max {MAX_ITEMS})")
     return out
 
 
@@ -171,6 +173,23 @@ def crimes():
         out.append(f"crm{i}\n" + asm_str(c))
     out.append(table("crime", names))
     return "".join(out)
+
+
+def targets(nlev):
+    """level_num -> number of enemies with a bounty (same test as genmap's en_bty)."""
+    out = {}
+    for idx in range(1, nlev + 1):
+        doc = json.loads((MAPS / f"map{chr(ord('a') + idx - 1)}.json").read_text(encoding="utf-8"))
+        n, todo = 0, [doc]
+        while todo:
+            o = todo.pop()
+            if isinstance(o, dict):
+                n += int(o.get("bounty") or 0) > 0
+                todo.extend(o.values())
+            elif isinstance(o, list):
+                todo.extend(o)
+        out[idx] = n
+    return out
 
 
 def ship_map(nlev):
@@ -277,11 +296,12 @@ def main():
     CONSTS.write_text(consts, encoding="utf-8")
     p.append(crimes())
 
-    bty = rows(BOUNTIES, 5)
+    bty = rows(BOUNTIES, 6)
     p.append(f"BTY_N\t= {len(bty)}\n")
-    names, descs, diffs, maps = [], [], [], []
+    names, descs, diffs, maps, scans = [], [], [], [], []
+    ntarget = targets(nlev)
     body = []
-    for i, (n, (name, desc, issuer, diff, mp, *_door)) in enumerate(bty):
+    for i, (n, (name, desc, issuer, diff, mp, need, *_door)) in enumerate(bty):
         text(BOUNTIES, n, "name", name, NAME_MAX)
         text(BOUNTIES, n, "issuer", issuer, DESC_COLS - len("issuer: "))
         d = DIFF_ALIAS.get(diff.lower(), diff.lower())
@@ -294,13 +314,28 @@ def main():
         names.append(f"btn{i}")
         descs.append(f"btd{i}")
         diffs.append(DIFFS.index(d) * DIFF_W)
+        if idx in maps:
+            die(f"bounties.csv line {n}: map{chr(ord('a') + idx - 1)} already has a contract (scanning a whole map closes one)")
         maps.append(idx)
+        if not need.isdigit() or int(need) > 255:
+            die(f"bounties.csv line {n}: scans {need!r} must be 0..255")
+        scans.append(int(need))
+        if not ntarget[idx]:
+            print(f"genterminal: warning: {name}: map{chr(ord('a') + idx - 1)} has no bounty targets, so the contract never closes")
         body.append(f"btn{i}\n" + asm_str(name) + f"btd{i}\n" + desc_block(BOUNTIES, n, desc, f"issuer: {issuer}"))
+    if scans.count(0) < START_MIN:
+        die(f"bounties.csv: {scans.count(0)} contracts on offer from the start (need {START_MIN})")
+    # Each contract must be reachable from the targets of the ones on offer before it.
+    for i, need in enumerate(scans):
+        have = sum(ntarget[m] for m, s in zip(maps, scans) if s < need)
+        if need > have:
+            die(f"bounties.csv: {bty[i][1][0]} needs {need} scans but the earlier contracts have {have} targets")
     p.append("".join(body))
     p.append(table("bty_name", names))
     p.append(table("bty_desc", descs))
     p.append("bty_diff\t; offset into bty_diff_str\n\t!byte " + ",".join(map(str, diffs)) + "\n")
     p.append("bty_map\n\t!byte " + ",".join(map(str, maps)) + "\n")
+    p.append("bty_scans\t; on offer once scan_n reaches this\n\t!byte " + ",".join(map(str, scans)) + "\n")
     p.append("bty_diff_str\n" + "".join(f'\t!text "{d.ljust(DIFF_W)}"\n' for d in DIFFS))
 
     p.append(ship_map(nlev))

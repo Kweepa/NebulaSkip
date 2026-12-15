@@ -23,6 +23,9 @@ term_init
 	sta shop_owned_h
 	sta ship_seen
 	sta ship_seen_h
+	sta bounty_done
+	sta bounty_done_h
+	sta scan_n
 	sta rig_arm
 	sta rig_shown
 	sta rig_stage

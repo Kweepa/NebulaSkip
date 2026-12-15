@@ -1001,7 +1001,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 2,
-      "enemy": "Imp",
+      "enemy": "Scorpion",
       "roomId": "eab4b928-2d5b-55b4-86fd-8b494283560f"
     },
     {
@@ -1017,7 +1017,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 5,
-      "enemy": "Imp",
+      "enemy": "Scorpion",
       "roomId": "eab4b928-2d5b-55b4-86fd-8b494283560f"
     },
     {
@@ -1229,7 +1229,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 4,
-      "enemy": "Pinky",
+      "enemy": "Strider",
       "roomId": "8178e542-b484-5c47-a751-c26e988a6527"
     },
     {
@@ -1260,7 +1260,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 6,
-      "enemy": "Imp",
+      "enemy": "Scorpion",
       "roomId": "3c6504aa-32b6-5497-9f3e-84788a1c0dfe"
     },
     {
@@ -1327,7 +1327,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 1,
-      "enemy": "Pinky",
+      "enemy": "Strider",
       "roomId": "142dceef-9d4c-56cc-85d7-5816c9cec2ef"
     },
     {
@@ -1420,7 +1420,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 4,
-      "enemy": "Imp",
+      "enemy": "Scorpion",
       "roomId": "65b1d6f4-7bd0-54c5-b884-485a2ee921b4"
     },
     {
@@ -1508,7 +1508,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 3,
-      "enemy": "Imp",
+      "enemy": "Scorpion",
       "roomId": "07179142-8e98-5f72-8d7d-378594eaa483"
     },
     {
@@ -1524,7 +1524,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 0,
-      "enemy": "Imp",
+      "enemy": "Scorpion",
       "roomId": "07179142-8e98-5f72-8d7d-378594eaa483"
     },
     {
@@ -1555,7 +1555,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 4,
-      "enemy": "Pinky",
+      "enemy": "Strider",
       "roomId": "52dad464-2d9a-5873-b530-6b846ddf8ec8"
     },
     {
@@ -1646,7 +1646,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 4,
-      "enemy": "Imp",
+      "enemy": "Scorpion",
       "roomId": "033f22cd-7420-50bb-b6ca-f03cc95a3dd5"
     },
     {
@@ -1785,7 +1785,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 2,
-      "enemy": "Pinky",
+      "enemy": "Strider",
       "roomId": "94096597-1f67-5e71-9032-a9ef371e8e31"
     },
     {
@@ -1907,7 +1907,7 @@
       "axis": "z",
       "dir": 1,
       "rot": 1,
-      "enemy": "Baron",
+      "enemy": "Turnkey",
       "roomId": "e3724394-db6b-53b8-8eae-bd72dbd95f6d"
     },
     {

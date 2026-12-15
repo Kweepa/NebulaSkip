@@ -140,8 +140,10 @@ t_loop						; e_ship.asm / e_rig.asm return here too
 	cmp #1
 	beq .tr_buy
 	; bounty accepted: its map stays on the ship chart for good (no current bounty)
-	dex					; X = bounty index
-	jsr t_bty_acc
+	dex					; X = row
+	jsr t_item				; X = bounty index (closed / not yet offered are not listed)
+	lda #BM_ACC
+	jsr t_setbit
 	lda bty_map,x
 	tax
 	dex					; node index = map - 1
@@ -171,11 +173,12 @@ t_loop						; e_ship.asm / e_rig.asm return here too
 	sta bits_h
 	lda term_tmp2
 	sta bits_l
-	jsr t_setowned
+	lda #BM_OWNED
+	jsr t_setbit
 	jsr hud_bits
 	lda #SOUND_ITEMUP
 	jsr play_sound
-	jsr t_shop_n				; the bought item leaves the list
+	jsr t_list_n				; the bought item leaves the list
 	stx term_n
 	lda term_sel				; bought the last item: the cursor would sit on the
 	clc					; return row now, so step back to the new last item
@@ -199,20 +202,14 @@ t_loop						; e_ship.asm / e_rig.asm return here too
 	lda #SOUND_DORCLS
 	jmp .tr_moved
 .tr_fmain
-	lda term_sel
-	beq .tr_shop
-	cmp #1
-	beq .tr_bty
+	ldx term_sel				; row 0 shop -> screen 1, row 1 bounties -> screen 2
+	inx
+	cpx #3
+	bcc .tr_list
 	jmp t_leave				; quit
-.tr_shop
-	jsr t_shop_n				; X = unowned items + return (clobbers A)
-	lda #1
-	bne .tr_list
-.tr_bty
-	lda #2
-	ldx #BTY_N + 1
 .tr_list
-	sta term_scr
+	stx term_scr
+	jsr t_list_n				; X = listed items + return
 	stx term_n
 	lda #0
 	sta term_sel
@@ -489,9 +486,10 @@ t_redraw
 
 ; Cursor row highlight: a DLI on the row above and on the cursor row itself
 ; (a8irq .nm_term raises, then restores, PF1 luminance). Main menu items are at
-; rows 8.., list items at 3.., ship nodes at 2.. (the cursor row is always >= 2, so
+; rows 8.., list items at 3.. (less term_top), ship nodes at 2.. (the cursor row is always >= 2, so
 ; the row above is a real row, never the row-0 LMS).
 t_hilite
+	jsr t_scroll
 	lda #$42
 	sta term_dl + 13			; row 0: LMS, no DLI
 	lda #$02
@@ -512,6 +510,8 @@ t_hilite
 	jsr s_row				; ship chart: A = row of the node
 	jmp .hl_s
 .hl_l12
+	sec					; A = term_sel
+	sbc term_top
 	clc
 	adc #3
 .hl_s
@@ -522,6 +522,32 @@ t_hilite
 	lda term_dl + 14,x			; row r - 1
 	ora #$80
 	sta term_dl + 14,x
+	rts
+
+; Keep the cursor of a list on screen: term_top = list row on the first of the T_LIST_ROWS
+; screen rows. Harmless on the other screens, which do not use term_top.
+t_scroll
+	lda term_sel
+	cmp term_top
+	bcs .sc_d
+	sta term_top
+.sc_d
+	sbc #T_LIST_ROWS - 1			; C set
+	bcc .sc_n
+	cmp term_top
+	bcc .sc_n
+	sta term_top
+.sc_n
+	sec					; the list shrank (item bought): no empty rows below
+	lda term_n				; while some are hidden above
+	sbc #T_LIST_ROWS
+	bcs .sc_c
+	lda #0
+.sc_c
+	cmp term_top
+	bcs .sc_r
+	sta term_top
+.sc_r
 	rts
 
 t_draw_main
@@ -610,23 +636,28 @@ t_draw_list
 	lda #1
 	jsr t_blit
 	jsr t_rule
+	lda term_top				; rows hidden above
+	beq .dl_r1
+	jsr t_more
+.dl_r1
 	lda #2
 	jsr t_blit
 	lda #0
 	sta term_tmp2
 .dl_i
 	jsr t_rbegin
-	ldx term_tmp2
+	jsr t_lrow
 	inx
 	cpx term_n
 	beq .dl_ret
-	ldx term_tmp2
-	jsr t_item				; shop: row -> Nth unowned item
+	bcs .dl_row				; below the return row: blank (the list may have shrunk)
+	dex
+	jsr t_item				; list row -> Nth listed item
 	jsr t_marker
 	jsr t_nameptr
 	ldx #2
 	jsr t_puts
-	ldx term_tmp2
+	jsr t_lrow
 	jsr t_item
 	lda term_scr
 	cmp #2
@@ -657,29 +688,23 @@ t_draw_list
 	ldx #2
 	jsr t_str
 .dl_row
-	ldx term_tmp2
+	jsr t_lrow
 	lda term_tmp2
 	clc
 	adc #3
 	jsr t_selblit
 	inc term_tmp2
 	lda term_tmp2
-	cmp term_n
+	cmp #T_LIST_ROWS
 	bcc .dl_i
-	jsr t_rbegin				; the list shrinks (item bought): blank the old rows
-	lda term_n				; below the return row, up to the rule
-	clc
-	adc #3
-	sta term_tmp2
-.dl_z
-	cmp #T_DESC_RULE
-	bcs .dl_zd
-	jsr t_blit
-	inc term_tmp2
-	lda term_tmp2
-	bne .dl_z				; always
-.dl_zd
 	jsr t_rule
+	clc					; rows hidden below
+	lda term_top
+	adc #T_LIST_ROWS
+	cmp term_n
+	bcs .dl_r2
+	jsr t_more
+.dl_r2
 	lda #T_DESC_RULE
 	jsr t_blit
 	jsr t_rbegin				; description rows may shrink: blank them first
@@ -724,6 +749,21 @@ t_draw_list
 .dl_done
 	rts
 
+; X = list row on screen row term_tmp2.
+t_lrow
+	lda term_tmp2
+	clc
+	adc term_top
+	tax
+	rts
+
+; " more " into the rule in term_row.
+t_more
+	lda #<t_s_more
+	ldy #>t_s_more
+	ldx #2
+	jmp t_str
+
 ; X = item index -> src_ptr = name / description of the current list. X kept.
 t_nameptr
 	lda term_scr
@@ -757,58 +797,48 @@ t_descptr
 	sta src_ptr + 1
 	rts
 
-; Row marker in the last column (bounties only: the accepted ones). Bought shop
-; items are not listed at all.
+; Row marker in the last column (bounties only: the accepted ones). X kept.
 t_marker
 	lda term_scr
 	cmp #2
-	beq .mk_b
-	rts
-.mk_b
-	txa
-	and #7
-	tay
-	lda t_bit,y
-	cpx #8
-	bcs .mk_h
-	and bounty_acc
-	jmp .mk_t
-.mk_h
-	and bounty_acc_h
-.mk_t
+	bne .mk_n
+	lda #BM_ACC
+	jsr t_bitpos
+	and bounty_acc,y
 	beq .mk_n
 	lda #'x'
 	sta term_row + TERM_COLS - 1
 .mk_n
 	rts
 
-; X = list row -> X = item index. Bounties list every entry (identity); the shop
-; skips bought items, so row N is the Nth unowned one. Clobbers A, Y, term_tmp.
+; X = list row -> X = item index: the Nth item t_hidden does not skip. Clobbers A, Y,
+; term_tmp.
 t_item
-	lda term_scr
-	cmp #2
-	beq .ti_r
 	stx term_tmp
 	ldx #0
 .ti_l
-	jsr t_owned
+	jsr t_hidden
 	bne .ti_s
 	lda term_tmp
 	beq .ti_r
 	dec term_tmp
 .ti_s
 	inx
-	bne .ti_l				; always (SHOP_N <= 16)
+	bne .ti_l				; always (at most 16 items)
 .ti_r
 	rts
 
-; -> X = unowned shop items + 1 (the return row), Z clear. Clobbers A, Y, term_tmp.
-t_shop_n
+; -> X = listed items of term_scr + 1 (the return row), Z clear. Clobbers A, Y, term_tmp.
+t_list_n
 	lda #0
 	sta term_tmp
 	ldx #SHOP_N - 1
+	lda term_scr
+	cmp #2
+	bne .sn_l
+	ldx #BTY_N - 1
 .sn_l
-	jsr t_owned
+	jsr t_hidden
 	bne .sn_s
 	inc term_tmp
 .sn_s
@@ -818,47 +848,48 @@ t_shop_n
 	inx
 	rts
 
+; X = item of the current list -> Z clear if it is not listed: a bought shop item, a closed
+; contract, or one that needs more scans than the player has (bounties.csv 6th column).
+; X kept.
+t_hidden
+	lda term_scr
+	cmp #2
+	bne t_owned
+	lda scan_n
+	cmp bty_scans,x
+	bcs .hd_c
+	lda #1
+	rts
+.hd_c
+	lda #BM_DONE
+	jsr t_bitpos
+	and bounty_acc,y
+	rts
+
 ; X = shop item -> A nonzero if bought. X kept.
 t_owned
-	txa
-	and #7
-	tay
-	lda t_bit,y
-	cpx #8
-	bcs .ow_h
-	and shop_owned
-	rts
-.ow_h
-	and shop_owned_h
+	lda #BM_OWNED
+	jsr t_bitpos
+	and bounty_acc,y
 	rts
 
-; X = bounty index -> set its bit in bounty_acc. X kept.
-t_bty_acc
-	txa
-	and #7
-	tay
-	lda t_bit,y
-	cpx #8
-	bcs .ba_h
-	ora bounty_acc
-	sta bounty_acc
-	rts
-.ba_h
-	ora bounty_acc_h
-	sta bounty_acc_h
+; A = BM_* mask, X = item -> its bit set. X kept.
+t_setbit
+	jsr t_bitpos
+	ora bounty_acc,y
+	sta bounty_acc,y
 	rts
 
-t_setowned
+; A = BM_* mask, X = item 0..15 -> A = its bit, Y = byte offset from bounty_acc. X kept.
+t_bitpos
+	cpx #8
+	bcc .bp_l
+	adc #0					; C set: the high byte
+.bp_l
+	sta term_tmp3
 	txa
 	and #7
 	tay
 	lda t_bit,y
-	cpx #8
-	bcs .so_h
-	ora shop_owned
-	sta shop_owned
-	rts
-.so_h
-	ora shop_owned_h
-	sta shop_owned_h
+	ldy term_tmp3
 	rts

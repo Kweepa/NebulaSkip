@@ -4,7 +4,8 @@
 ; scanned (en_scan) shows "press fire to scan" on the message row while the player is
 ; within RIG_R cells on the same floor. Fire opens the green scan screen (terminal_enter,
 ; term_kind 2 / term_scr 4), which is in segment E (e_rig.asm) and cannot read the map:
-; rig_poll copies the bounty name and value into rig_name / rig_bty first.
+; rig_poll copies the bounty name and value into rig_name / rig_bty first, and sets rig_last
+; if this is the last target on the map (r_pay then closes the contract).
 ; Owning the rig also makes it beep, whatever gear is selected, while such a body is in the
 ; room and nothing there is still alive (rig_beep).
 !zone rig
@@ -84,6 +85,22 @@ rig_poll
 	lda #0
 	sta rig_name,y
 .rp_go
+	ldx map_nenemies			; any other target on this map still unscanned (alive, or
+.rp_lt						; not spawned yet, counts)? If not, the contract closes
+	dex
+	bmi .rp_all
+	cpx rig_idx
+	beq .rp_lt
+	+lda_mx en_bty
+	beq .rp_lt
+	lda en_scan,x
+	bne .rp_lt
+	lda #0
+	beq .rp_ls				; always
+.rp_all
+	lda #1
+.rp_ls
+	sta rig_last
 	lda #TRIG_RIG
 	sta term_in
 	jmp terminal_enter			; modal; returns through a8_nmi_on

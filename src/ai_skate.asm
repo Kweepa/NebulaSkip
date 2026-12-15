@@ -1,6 +1,6 @@
-; Streamed Pinky. Bite only. Linked at AI_LINK_BASE.
+; Streamed Skate. Dummy: a copy of the Strider until it gets its own behaviour. Bite only. Linked at AI_LINK_BASE.
 !cpu 6502
-!to "../enemies/ai_pinky.bin", plain
+!to "../enemies/ai_skate.bin", plain
 !source "mem.asm"
 !source "zp.asm"
 !source "map_counts.asm"
@@ -10,7 +10,7 @@
 !source "ai_game_syms.asm"
 
 *= AI_LINK_BASE
-ai_pinky_entry
+ai_skate_entry
 	cmp #AI_CMD_FIRE
 	bne +
 	jmp .fire

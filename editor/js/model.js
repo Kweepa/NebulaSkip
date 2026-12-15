@@ -88,15 +88,24 @@ export const SPRITE_MAX_VERTS = 16;
 export const SPRITE_MAX_LINES = 32;
 export const ENEMY_DOS = {
   Human: "human",
-  Baron: "baron",
-  Pinky: "pinky",
-  Imp: "imp",
+  Turnkey: "turnkey",
+  Strider: "strider",
+  Scorpion: "scorpion",
+  Skate: "skate",
+  Moth: "moth",
 };
+/** Type names before the 2026-12 rename. Maps saved with these load as the new type. */
+export const LEGACY_ENEMY_NAME = { Baron: "Turnkey", Pinky: "Strider", Imp: "Scorpion" };
+export function enemyTypeName(name) {
+  return LEGACY_ENEMY_NAME[name] || name;
+}
 export const DOOM_SPRITE_PREFIX = {
   Human: "POSS",
-  Imp: "TROO",
-  Pinky: "SARG",
-  Baron: "BOSS",
+  Scorpion: "TROO",
+  Strider: "SARG",
+  Turnkey: "BOSS",
+  Skate: "SARG",
+  Moth: "TROO",
 };
 export const WEAPON_VERT = 12;
 
@@ -1925,7 +1934,7 @@ export function normalizeClips(raw, frameCount) {
 export const ENEMY_TYPES = [
   { name: "Human", hp: 4, scale: [1, 1, 1], rest: { 12: [0, 1, 8] } },
   {
-    name: "Baron",
+    name: "Turnkey",
     hp: 200,
     scale: [1.5, 1.45, 1.2],
     rest: {
@@ -1937,25 +1946,40 @@ export const ENEMY_TYPES = [
     },
   },
   {
-    name: "Pinky",
+    name: "Strider",
     hp: 30,
     scale: [1.35, 1.15, 1.25],
     rest: { 3: [0, 2, 2], 12: [4, -2, 8] },
   },
   {
-    name: "Imp",
+    name: "Scorpion",
+    hp: 12,
+    scale: [0.9, 0.85, 0.9],
+    rest: { 12: [0, 1, 8] },
+  },
+  // Dummies: copies of the Strider and Scorpion until they get their own bodies.
+  {
+    name: "Skate",
+    hp: 30,
+    scale: [1.35, 1.15, 1.25],
+    rest: { 3: [0, 2, 2], 12: [4, -2, 8] },
+  },
+  {
+    name: "Moth",
     hp: 12,
     scale: [0.9, 0.85, 0.9],
     rest: { 12: [0, 1, 8] },
   },
 ];
 
-/** Flinch when rnd8 is below this. Imp, pinky, and baron override. */
+/** Flinch when rnd8 is below this. Every type but Human overrides. */
 export const DEFAULT_ENEMY_PAIN_CHANCE = 0x80;
 export const ENEMY_PAIN_CHANCE_BY_NAME = {
-  Imp: 0xff,
-  Pinky: 0xff,
-  Baron: 0,
+  Scorpion: 0xff,
+  Strider: 0xff,
+  Turnkey: 0,
+  Skate: 0xff,
+  Moth: 0xff,
 };
 
 export function defaultEnemyHp(name) {
@@ -2783,7 +2807,7 @@ export function enemyPreviewFrame(template) {
 
 /** src/mem.asm ANIM_MS. Doom types in enemy.asm advance every other tick. */
 const ANIM_MS = 100;
-const DOOM_SLOW_WALK = new Set(["Human", "Baron", "Pinky", "Imp"]);
+const DOOM_SLOW_WALK = new Set(["Human", "Turnkey", "Strider", "Scorpion", "Skate", "Moth"]);
 
 function walkStepMs(name) {
   return DOOM_SLOW_WALK.has(name) ? ANIM_MS * 2 : ANIM_MS;
@@ -3045,21 +3069,35 @@ export const MAP_HDR_BYTES = 23;
 const PAIN_MAX = 4;
 const ROLE_CLIPS = {
   Human: { stand: ["stand"], alert: ["stand"], run: ["walk"], walk: ["walk"], attack: ["missile"] },
-  Baron: {
+  Turnkey: {
     stand: ["stand"],
     alert: ["stand"],
     run: ["walk"],
     walk: ["walk"],
     attack: ["attack"],
   },
-  Pinky: {
+  Strider: {
     stand: ["stand"],
     alert: ["stand"],
     run: ["walk"],
     walk: ["walk"],
     attack: ["melee"],
   },
-  Imp: {
+  Scorpion: {
+    stand: ["stand"],
+    alert: ["stand"],
+    run: ["walk"],
+    walk: ["walk"],
+    attack: ["attack"],
+  },
+  Skate: {
+    stand: ["stand"],
+    alert: ["stand"],
+    run: ["walk"],
+    walk: ["walk"],
+    attack: ["melee"],
+  },
+  Moth: {
     stand: ["stand"],
     alert: ["stand"],
     run: ["walk"],
@@ -4450,7 +4488,7 @@ function parseObjects(list) {
     }
     if (o.kind === "enemy" || o.kind === "spawn") {
       if (o.kind === "enemy") {
-        const name = o.enemy || "";
+        const name = enemyTypeName(o.enemy || "");
         if (!ENEMY_TYPES.some((t) => t.name === name)) continue;
         obj.enemy = name;
         const et = clampTag(o.tag);
@@ -4610,7 +4648,7 @@ export function parseEditorState(raw) {
   d.neighbourDraw = !!raw.neighbourDraw;
   d.roomsOnlyDraw = !!raw.roomsOnlyDraw;
   if (Array.isArray(raw.selectedIds)) d.selectedIds = raw.selectedIds.map(String);
-  if (typeof raw.enemy === "string" && raw.enemy) d.enemy = raw.enemy;
+  if (typeof raw.enemy === "string" && raw.enemy) d.enemy = enemyTypeName(raw.enemy);
   d.frameIndex = Math.max(0, num(raw.frameIndex, 0) | 0);
   d.clipIndex = Math.max(0, num(raw.clipIndex, 0) | 0);
   d.frameLocal = Math.max(0, num(raw.frameLocal, 0) | 0);
@@ -4845,4 +4883,185 @@ export function normalizeDocument(raw) {
     doc.enemies = createAllCreatures().filter((e) => DOOM_SPRITE_PREFIX[e.name]);
   }
   return doc;
+}
+
+// ---- Bone lengths (Shift/Ctrl stick drags, Fit) ----
+
+/** First stick frame of the stand clip: the reference bone lengths. null when there is none. */
+export function standRefFrame(enemy) {
+  const found = findPoseClip(enemy?.clips || [], "stand");
+  const fr = enemy?.frames?.[found ? found[0] : -1];
+  return Array.isArray(fr) && fr.length ? fr : null;
+}
+
+/**
+ * Spanning tree of the stick lines over verts 0..n-1. Each connected part is rooted at its
+ * best-connected vertex (lowest index on ties). parent[i] is -1 for a root or a loose vertex;
+ * order is root-first, so a parent always comes before its children.
+ */
+export function boneTree(lines, n) {
+  const adj = Array.from({ length: n }, () => []);
+  for (const [a, b] of lines || []) {
+    if (a === b || a < 0 || b < 0 || a >= n || b >= n) continue;
+    if (!adj[a].includes(b)) adj[a].push(b);
+    if (!adj[b].includes(a)) adj[b].push(a);
+  }
+  const parent = new Array(n).fill(-1);
+  const seen = new Array(n).fill(false);
+  const order = [];
+  const byDegree = [...Array(n).keys()].sort((p, q) => adj[q].length - adj[p].length || p - q);
+  for (const root of byDegree) {
+    if (seen[root]) continue;
+    seen[root] = true;
+    const queue = [root];
+    for (let qi = 0; qi < queue.length; qi++) {
+      const v = queue[qi];
+      order.push(v);
+      for (const w of adj[v]) {
+        if (seen[w]) continue;
+        seen[w] = true;
+        parent[w] = v;
+        queue.push(w);
+      }
+    }
+  }
+  return { adj, parent, order };
+}
+
+/** clampVertFor, but rounding to the nearest grid step instead of truncating. */
+export function snapVertFor(enemy) {
+  const clamp = clampVertFor(enemy);
+  return enemyHasSprites(enemy) ? clamp : (n) => clamp(Math.round(n));
+}
+
+function vlen(x, y, z) {
+  return Math.sqrt(x * x + y * y + z * z);
+}
+
+/**
+ * The bone a length-locked drag of vertex vi keeps: { pivot, len } with len from stand frame 1,
+ * or null (no stand clip, loose vertex, or a zero-length reference bone). The pivot is vi's
+ * parent toward the skeleton root; for the root itself, its best-connected neighbour.
+ */
+export function bonePivotFor(enemy, frame, vi) {
+  const ref = standRefFrame(enemy);
+  if (!ref || !Array.isArray(frame)) return null;
+  const n = Math.min(ref.length, frame.length);
+  if (vi < 0 || vi >= n) return null;
+  const { adj, parent } = boneTree(enemy.lines, n);
+  let pivot = parent[vi];
+  if (pivot < 0) {
+    for (const w of adj[vi]) if (pivot < 0 || adj[w].length > adj[pivot].length) pivot = w;
+  }
+  if (pivot < 0) return null;
+  const a = ref[vi];
+  const b = ref[pivot];
+  const len = vlen(a.x - b.x, a.y - b.y, a.z - b.z);
+  return len > 0 ? { pivot, len } : null;
+}
+
+/**
+ * Shift drag: `target` follows the mouse in the drag plane (unit normal n); move it along n
+ * so it sits `len` from `pivot`. side (+1/-1) picks which side of the plane when both fit.
+ * Past the circle's rim it stays on the rim in the plane.
+ */
+export function lockBoneLength(pivot, len, target, n, side) {
+  const dx = target.x - pivot.x;
+  const dy = target.y - pivot.y;
+  const dz = target.z - pivot.z;
+  const dn = dx * n.x + dy * n.y + dz * n.z;
+  const ix = dx - dn * n.x;
+  const iy = dy - dn * n.y;
+  const iz = dz - dn * n.z;
+  const r = vlen(ix, iy, iz);
+  if (r >= len) {
+    const k = r > 0 ? len / r : 0;
+    return { x: pivot.x + ix * k, y: pivot.y + iy * k, z: pivot.z + iz * k };
+  }
+  const h = Math.sqrt(len * len - r * r) * (side < 0 ? -1 : 1);
+  return { x: pivot.x + ix + n.x * h, y: pivot.y + iy + n.y * h, z: pivot.z + iz + n.z * h };
+}
+
+/**
+ * Ctrl drag: `orig` swung `angle` radians (screen counter-clockwise) around the view axis
+ * through `pivot`, at distance `len`. u = world direction of screen-right, w = screen-up,
+ * f = into the screen (an orthonormal set).
+ */
+export function swingBone(pivot, len, orig, u, w, f, angle) {
+  let ox = orig.x - pivot.x;
+  let oy = orig.y - pivot.y;
+  let oz = orig.z - pivot.z;
+  let d = vlen(ox, oy, oz);
+  if (!(d > 0)) {
+    ox = w.x;
+    oy = w.y;
+    oz = w.z;
+    d = 1;
+  }
+  const k = len / d;
+  const a = (ox * u.x + oy * u.y + oz * u.z) * k;
+  const b = (ox * w.x + oy * w.y + oz * w.z) * k;
+  const c = (ox * f.x + oy * f.y + oz * f.z) * k;
+  const cs = Math.cos(angle);
+  const sn = Math.sin(angle);
+  const a2 = a * cs - b * sn;
+  const b2 = a * sn + b * cs;
+  return {
+    x: pivot.x + a2 * u.x + b2 * w.x + c * f.x,
+    y: pivot.y + a2 * u.y + b2 * w.y + c * f.y,
+    z: pivot.z + a2 * u.z + b2 * w.z + c * f.z,
+  };
+}
+
+/**
+ * Fit: give every bone of frames[fi] its stand-frame-1 length, keeping each bone's direction.
+ * Walks the bone tree from the root so a limb moves with what it hangs from; lines that close a
+ * loop are not forced. Rounded to the grid. Returns verts moved, or -1 with no stand clip.
+ */
+export function fitBonesToStand(enemy, fi) {
+  const ref = standRefFrame(enemy)?.map((v) => ({ x: v.x, y: v.y, z: v.z }));
+  const frame = enemy?.frames?.[fi];
+  if (!ref || !Array.isArray(frame)) return -1;
+  const n = Math.min(ref.length, frame.length);
+  const { parent, order } = boneTree(enemy.lines, n);
+  const clamp = snapVertFor(enemy);
+  const old = frame.map((v) => ({ x: v.x, y: v.y, z: v.z }));
+  const moved = new Set();
+  for (const i of order) {
+    const p = parent[i];
+    if (p < 0) continue;
+    const rx = ref[i].x - ref[p].x;
+    const ry = ref[i].y - ref[p].y;
+    const rz = ref[i].z - ref[p].z;
+    const len = vlen(rx, ry, rz);
+    let dx = old[i].x - old[p].x;
+    let dy = old[i].y - old[p].y;
+    let dz = old[i].z - old[p].z;
+    let d = vlen(dx, dy, dz);
+    if (!(d > 0)) {
+      dx = rx;
+      dy = ry;
+      dz = rz;
+      d = len;
+    }
+    // Build on the parent's snapped position so the stored bone is what gets measured.
+    const base = frame[p];
+    const k = d > 0 ? len / d : 0;
+    const nx = clamp(base.x + dx * k);
+    const ny = clamp(base.y + dy * k);
+    const nz = clamp(base.z + dz * k);
+    const v = frame[i];
+    // Parent stayed put and this bone is already as close as the grid allows: leave it, so Fit twice is a no-op.
+    if (!moved.has(p)) {
+      const errOld = Math.abs(vlen(v.x - base.x, v.y - base.y, v.z - base.z) - len);
+      const errNew = Math.abs(vlen(nx - base.x, ny - base.y, nz - base.z) - len);
+      if (errOld <= errNew + 1e-9) continue;
+    }
+    if (nx === v.x && ny === v.y && nz === v.z) continue;
+    v.x = nx;
+    v.y = ny;
+    v.z = nz;
+    moved.add(i);
+  }
+  return moved.size;
 }

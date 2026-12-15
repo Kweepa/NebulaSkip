@@ -32,6 +32,9 @@ import {
   TRIGGER_PURPOSES,
   TRIGGER_PURPOSE_LABELS,
   clampVertFor,
+  fitBonesToStand,
+  snapVertFor,
+  standRefFrame,
   vertLimitFor,
   VERT_MIN,
   VERT_MAX,
@@ -539,6 +542,7 @@ const animView = new AnimView(document.getElementById("view-canvas"), {
     refreshPanels();
   },
   onSelectLine: selectEnemyLine,
+  extrudeVerts: extrudeStickVerts,
   onChange: () => {
     markDirty();
     refreshPanels();
@@ -648,6 +652,7 @@ function makeStickOrtho(id, horiz, rot, mirror = null) {
     getSelected: () => selectedVerts,
     getSelectedLines: () => selectedLines,
     onSelectLine: selectEnemyLine,
+    extrudeVerts: extrudeStickVerts,
     onSelect: (next) => {
       selectedVerts = next;
       selectedLines = [];
@@ -4829,7 +4834,7 @@ function renderInspector() {
     root.appendChild(row);
     const hint = document.createElement("p");
     hint.className = "muted";
-    hint.textContent = "Grid −4…4 · origin at 0,0,0 · Add Vert places at origin · Ctrl-drag a vertex to extrude a copy with a line · drop a vertex on another to merge.";
+    hint.textContent = "Grid −4…4 · origin at 0,0,0 · Add Vert places at origin · Ctrl-drag a vertex to extrude a copy with a line · drop a vertex on another to merge · M merges the selected verts at their centre.";
     root.appendChild(hint);
     buildItemFlags(root, itemMeshKey);
     buildItemSpheres(root, itemMeshKey);
@@ -5261,6 +5266,19 @@ function renderInspector() {
       editRow.append(addBtn, remBtn, copyBtn, pasteBtn, avgBtn);
       transport.appendChild(editRow);
     }
+    const fitRow = document.createElement("div");
+    fitRow.className = "btn-row anim-transport-btns";
+    const fitBtn = document.createElement("button");
+    fitBtn.type = "button";
+    fitBtn.textContent = "Fit";
+    fitBtn.title =
+      "Resize every bone in this frame to its length in stand frame 1, rounded to the grid. " +
+      "Bone directions are kept; each limb moves with the bone it hangs from. " +
+      "Shift+drag and Alt+drag a vertex hold that length while posing.";
+    fitBtn.disabled = !standRefFrame(e);
+    fitBtn.addEventListener("click", () => fitFrameBones(e));
+    fitRow.append(fitBtn);
+    transport.appendChild(fitRow);
     root.appendChild(transport);
     renderStandVarName(root, e, clip);
     renderClipSoundFields(root, e, clip);
@@ -5412,6 +5430,26 @@ function setFrameSprite(e, letter) {
   refreshAll();
 }
 
+function fitFrameBones(e) {
+  const fi = animView.opts.getFrame();
+  // Dry run on a copy so a no-op Fit leaves no undo step.
+  const frames = (e.frames || []).map((f, i) => (i === fi && Array.isArray(f) ? structuredClone(f) : f));
+  const moved = fitBonesToStand({ ...e, frames }, fi);
+  if (moved < 0) {
+    setStatus("Fit needs a stand clip", true);
+    return;
+  }
+  if (!moved) {
+    setStatus("Bones already match stand frame 1");
+    return;
+  }
+  pushUndo();
+  fitBonesToStand(e, fi);
+  markDirty();
+  refreshAll();
+  setStatus(`Fit: ${moved} vert${moved === 1 ? "" : "s"} moved to stand frame 1 bone lengths`);
+}
+
 function averageNeighborFrames(e) {
   const hit = currentSpriteClip(e);
   const len = hit?.clip.len | 0;
@@ -5454,6 +5492,48 @@ function addSpriteVert(e) {
   selectedLines = [];
   markDirty();
   refreshAll();
+}
+
+/**
+ * Ctrl-drag extrude in the stick views: for each index, a new vertex at its position in every
+ * frame, joined to it by a line. The copies become the selection. Opens an undo gesture the
+ * caller's drag closes. Returns the new indices (same order), or null when not allowed.
+ */
+function extrudeStickVerts(indices) {
+  const e = activeEnemy();
+  if (!enemyHasSprites(e)) {
+    setStatus("Ctrl-drag extrude is for sprite enemies; use V to bind a vertex", true);
+    return null;
+  }
+  const nv = stickCount(e);
+  const src = [...new Set(indices)].filter((i) => i >= 0 && i < nv);
+  if (!src.length) return null;
+  if (nv + src.length > SPRITE_MAX_VERTS) {
+    setStatus(`Vertex cap (${SPRITE_MAX_VERTS})`, true);
+    return null;
+  }
+  if (e.lines.length + src.length > SPRITE_MAX_LINES) {
+    setStatus(`Line cap (${SPRITE_MAX_LINES})`, true);
+    return null;
+  }
+  beginUndo();
+  for (const fr of e.frames) {
+    for (const i of src) {
+      const v = fr[i] || { x: 0, y: 0, z: 0 };
+      fr.push({ x: v.x, y: v.y, z: v.z });
+    }
+  }
+  const made = src.map((i, k) => {
+    e.lines.push([i, nv + k]);
+    return nv + k;
+  });
+  padSpriteJoints(e);
+  selectedVerts = made.slice();
+  selectedLines = [];
+  markDirty();
+  markUi();
+  refreshPanels();
+  return indices.map((i) => made[src.indexOf(i)] ?? -1);
 }
 
 function copySpriteSelection() {
@@ -5513,12 +5593,12 @@ function animHintText() {
   const e = activeEnemy();
   if (enemyHasSprites(e)) {
     const wire = stickWireOn ? "Space hide wireframe" : "Space show wireframe";
-    return `Left/front drag the on-screen axes · ${wire} · perspective orbits · V add vert · L add line · Del delete · Ctrl+C/V selection · Add/Remove frames · [ ] frames`;
+    return `Left/front drag the on-screen axes · Ctrl+drag a vert or the axes extrudes new verts + lines · Shift/Alt+drag vert keeps stand bone length (Shift slides, Alt swings) · ${wire} · perspective orbits · V add vert · L add line · M merge to centre · Del delete · Ctrl+C/V selection · Add/Remove frames · [ ] frames`;
   }
   if (pendingBind) {
     return "Box-select mesh verts · Shift add · V done · Esc cancels · F focus · RMB orbit";
   }
-  return "LMB select verts or a line · Shift add · V bind · L add line · M merge · Del delete · [ ] frames · F focus · MMB pan · Alt+LMB / RMB orbit · Alt+RMB zoom";
+  return "LMB select verts or a line · Shift add · Shift/Alt+drag vert keeps stand bone length (Shift slides, Alt swings) · V bind · L add line · M merge to centre · Del delete · [ ] frames · F focus · MMB pan · Alt+LMB (off a vert) / RMB orbit · Alt+RMB zoom";
 }
 
 function updateAnimHint() {
@@ -5638,47 +5718,86 @@ function addCustomLine(e) {
   animView.draw();
 }
 
+/**
+ * `want`, or when another vertex of frame `fr` (outside `skip`) sits there, the nearest grid spot
+ * within 4 steps that none does.
+ */
+function freeStickSpot(fr, skip, want, snap, step) {
+  const taken = new Set();
+  fr.forEach((v, i) => {
+    if (!skip.includes(i)) taken.add(`${v.x},${v.y},${v.z}`);
+  });
+  const key = (p) => `${p.x},${p.y},${p.z}`;
+  if (!taken.has(key(want))) return want;
+  let best = null;
+  let bestD = Infinity;
+  for (let dx = -4; dx <= 4; dx++) {
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dz = -4; dz <= 4; dz++) {
+        const d = dx * dx + dy * dy + dz * dz;
+        if (!d || d >= bestD) continue;
+        const p = { x: snap(want.x + dx * step), y: snap(want.y + dy * step), z: snap(want.z + dz * step) };
+        if (taken.has(key(p))) continue;
+        best = p;
+        bestD = d;
+      }
+    }
+  }
+  return best || want;
+}
+
+/**
+ * M: weld the selected stick verts (2+) into one at their centre in every frame, grid-rounded.
+ * In a frame where the centre is on another vertex, it steps to the nearest free grid spot.
+ */
 function mergeCustomVerts(e) {
-  if (selectedVerts.length !== 2) {
-    setStatus("Select two vertices", true);
+  ensureEnemyRig(e);
+  const nv = stickCount(e);
+  const sel = [...new Set(selectedVerts.map((i) => i | 0))].filter((i) => i >= 0 && i < nv);
+  if (sel.length < 2) {
+    setStatus("Select two or more vertices", true);
     return;
   }
-  ensureEnemyRig(e);
-  const keep = selectedVerts[0] | 0;
-  const drop = selectedVerts[1] | 0;
-  const nv = stickCount(e);
-  if (keep === drop || keep < 0 || drop < 0 || keep >= nv || drop >= nv) return;
   pushUndo();
+  const keep = Math.min(...sel);
+  const drop = new Set(sel.filter((i) => i !== keep));
+  const snap = snapVertFor(e);
+  const step = enemyHasSprites(e) ? 1 / 4 : 1;
+  for (const fr of e.frames) {
+    const pts = sel.map((i) => fr[i]).filter(Boolean);
+    if (!pts.length || !fr[keep]) continue;
+    const avg = (k) => snap(pts.reduce((t, v) => t + v[k], 0) / pts.length);
+    const spot = freeStickSpot(fr, sel, { x: avg("x"), y: avg("y"), z: avg("z") }, snap, step);
+    fr[keep] = { ...fr[keep], ...spot };
+  }
   const joints = e.mdlRig.jointVerts;
-  joints[keep] = [...new Set([...(joints[keep] || []), ...(joints[drop] || [])])].sort((a, b) => a - b);
-  const surv = keep > drop ? keep - 1 : keep;
-  const remap = (i) => (i === drop ? surv : i > drop ? i - 1 : i);
-  for (const fr of e.frames) fr.splice(drop, 1);
-  joints.splice(drop, 1);
+  joints[keep] = [...new Set(sel.flatMap((i) => joints[i] || []))].sort((a, b) => a - b);
+  const newIdx = [];
+  let n = 0;
+  for (let i = 0; i < nv; i++) newIdx[i] = drop.has(i) ? -1 : n++;
+  const remap = (i) => (i >= 0 && i < nv ? newIdx[drop.has(i) ? keep : i] : i);
+  for (let k = 0; k < e.frames.length; k++) e.frames[k] = e.frames[k].filter((_, i) => !drop.has(i));
+  e.mdlRig.jointVerts = joints.filter((_, i) => !drop.has(i));
   const seen = new Set();
   const lines = [];
   for (const [a, b] of e.lines) {
-    let x = remap(a);
-    let y = remap(b);
+    const x = Math.min(remap(a), remap(b));
+    const y = Math.max(remap(a), remap(b));
     if (x === y) continue;
-    if (x > y) {
-      const t = x;
-      x = y;
-      y = t;
-    }
     const key = x + "," + y;
     if (seen.has(key)) continue;
     seen.add(key);
     lines.push([x, y]);
   }
   e.lines = lines;
-  e.verts = nv - 1;
+  e.verts = nv - drop.size;
   e.weaponVert = remap(e.weaponVert ?? WEAPON_VERT);
-  selectedVerts = [surv];
+  selectedVerts = [newIdx[keep]];
   selectedLines = [];
   markDirty();
   persistMdlRigBackup();
   retargetMdlFrames({ status: true });
+  setStatus(`Merged ${sel.length} vertices at their centre`);
   refreshPanels();
   animView.draw();
 }
@@ -6405,6 +6524,11 @@ window.addEventListener("keydown", (e) => {
     if (k === "l") {
       e.preventDefault();
       itemView.addLineFromSelection();
+      return;
+    }
+    if (k === "m") {
+      e.preventDefault();
+      itemView.mergeSelection();
       return;
     }
   }

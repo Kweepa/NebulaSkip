@@ -36,7 +36,7 @@ MAP_BSS = ROOT / "src" / "map_bss.asm"
 
 HDR_LEN = 23
 LEVEL_HDR = 6  # overlay_len, reloc_len, prop_len words (tools/mkreloc.py HDR_LEN)
-ENEMY_NTYPES = 4
+ENEMY_NTYPES = 6
 ROOM_MAX_TYPES = 2
 
 

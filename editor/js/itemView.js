@@ -260,6 +260,104 @@ export class ItemView {
     return true;
   }
 
+  /** M: weld the selected vertices (2+) into one at their centre, grid-rounded. Lines follow it. */
+  mergeSelection() {
+    const mesh = this.#mesh();
+    if (!mesh) return false;
+    const sel = [...new Set(this.selectedVerts)].filter((i) => i >= 0 && i < mesh.verts.length);
+    if (sel.length < 2) {
+      this.opts.onStatus?.("Select two or more vertices", true);
+      return false;
+    }
+    const avg = (k) => clampItemCoord(sel.reduce((t, i) => t + mesh.verts[i][k], 0) / sel.length);
+    const centre = { x: avg("x"), y: avg("y"), z: avg("z") };
+    const keep = Math.min(...sel);
+    const drop = new Set(sel.filter((i) => i !== keep));
+    const c = this.#mergeSpot(mesh, sel, keep, drop, centre);
+    if (!c) {
+      this.opts.onStatus?.("No free spot near the centre within the unique X/Z budget", true);
+      return false;
+    }
+    const verts = mesh.verts.map((v, i) => (i === keep ? { ...v, ...c } : v)).filter((_, i) => !drop.has(i));
+    const newIdx = [];
+    let n = 0;
+    mesh.verts.forEach((_, i) => {
+      newIdx[i] = drop.has(i) ? -1 : n++;
+    });
+    const seen = new Set();
+    const lines = [];
+    for (const [a0, b0] of mesh.lines) {
+      const a = newIdx[drop.has(a0) ? keep : a0];
+      const b = newIdx[drop.has(b0) ? keep : b0];
+      if (a === b) continue;
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      const k = `${lo}-${hi}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      lines.push([lo, hi]);
+    }
+    this.opts.beginUndo?.();
+    mesh.verts = verts;
+    mesh.lines = lines;
+    this.opts.endUndo?.();
+    this.selectedVerts = [newIdx[keep]];
+    this.selectedLines = [];
+    this.selectedSpheres = [];
+    this.opts.onChange?.();
+    this.opts.onSelect?.();
+    const off = c.x !== centre.x || c.y !== centre.y || c.z !== centre.z;
+    this.opts.onStatus?.(
+      off
+        ? `Merged ${sel.length} vertices at ${c.x}, ${c.y}, ${c.z} (nearest spot to the centre that is free and fits the unique X/Z budget)`
+        : `Merged ${sel.length} vertices at their centre`
+    );
+    this.draw();
+    return true;
+  }
+
+  /**
+   * Where a merge puts its vertex: the centre when that is free and keeps the unique X/Z budget,
+   * else the nearest quarter-grid spot that does. X and Z prefer values other points already use
+   * (they cost no budget); a spot on another vertex is skipped. null if nothing within 4 units fits.
+   */
+  #mergeSpot(mesh, sel, keep, drop, centre) {
+    const q = 1 / ITEM_POS_Q;
+    const others = mesh.verts.filter((_, i) => !sel.includes(i));
+    const cooked = [...others, ...(mesh.spheres || [])];
+    const around = (c0, used) => {
+      const set = new Set([c0, ...used]);
+      for (let k = 1; k <= 16; k++) {
+        set.add(clampItemCoord(c0 - k * q));
+        set.add(clampItemCoord(c0 + k * q));
+      }
+      return [...set];
+    };
+    const xs = around(centre.x, cooked.map((v) => v.x));
+    const zs = around(centre.z, cooked.map((v) => v.z));
+    const ys = around(centre.y, []);
+    const taken = new Set(others.map((v) => `${v.x},${v.y},${v.z}`));
+    let best = null;
+    let bestD = Infinity;
+    for (const x of xs) {
+      const dx = (x - centre.x) ** 2;
+      if (dx >= bestD) continue;
+      for (const z of zs) {
+        const dxz = dx + (z - centre.z) ** 2;
+        if (dxz >= bestD) continue;
+        for (const y of ys) {
+          const d = dxz + (y - centre.y) ** 2;
+          if (d >= bestD || taken.has(`${x},${y},${z}`)) continue;
+          const verts = mesh.verts.map((v, i) => (i === keep ? { x, y, z } : v)).filter((_, i) => !drop.has(i));
+          if (!this.#uniqueOk(verts)) continue;
+          best = { x, y, z };
+          bestD = d;
+        }
+      }
+    }
+    return best;
+  }
+
   deleteSelection() {
     const mesh = this.#mesh();
     if (!mesh) return false;

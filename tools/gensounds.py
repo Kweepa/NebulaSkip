@@ -65,12 +65,14 @@ SYNTH = {
     "BEEP": ([16, 16, 16], False),
 }
 
-# Cue idents for the four shipped types. melee/shoot are what a clip sound frame plays.
+# Cue idents per type. Skate and Moth borrow the Strider and Scorpion sets until they get their own. melee/shoot are what a clip sound frame plays.
 ENEMY_CUES = {
     "Human": {"sight": "POSIT1", "wince": "POPAIN", "shoot": "PISTOL_E", "death": "PODTH1"},
-    "Imp": {"sight": "BGSIT1", "wince": "POPAIN", "shoot": "CLAW", "death": "BGDTH1"},
-    "Pinky": {"sight": "SGTSIT", "wince": "DMPAIN", "melee": "SGTATK", "death": "SGTDTH"},
-    "Baron": {"sight": "BRSSIT", "wince": "DMPAIN", "melee": "CLAW", "death": "BRSDTH"},
+    "Scorpion": {"sight": "BGSIT1", "wince": "POPAIN", "shoot": "CLAW", "death": "BGDTH1"},
+    "Strider": {"sight": "SGTSIT", "wince": "DMPAIN", "melee": "SGTATK", "death": "SGTDTH"},
+    "Turnkey": {"sight": "BRSSIT", "wince": "DMPAIN", "melee": "CLAW", "death": "BRSDTH"},
+    "Skate": {"sight": "SGTSIT", "wince": "DMPAIN", "melee": "SGTATK", "death": "SGTDTH"},
+    "Moth": {"sight": "BGSIT1", "wince": "POPAIN", "shoot": "CLAW", "death": "BGDTH1"},
 }
 
 SID_PHI2_NTSC = 1022727.0

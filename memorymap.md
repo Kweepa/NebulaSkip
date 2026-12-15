@@ -123,7 +123,7 @@ Caps used by the mesh path: **16 verts**, **32 edges**, **6 unique world X** and
 | `$06D5`–`$0700` | 44 | PAL hue tables (`a8_pal_hue`, `a8_hue_lo`), then boot scratch (`$06F0`+) |
 | `$0701`–`$077F` | 127 | Boot-loaded immutable enemy metadata (`enemydata.prg`) |
 | `$0780`–`$079E` | 31 | Knockback and damage source (`kb_dp`..`dmg_sz`); free from there to `$084F` |
-| `$0850`–`$085F` | 16 | Streamed AI entry pointers and fused-bank base pointers (4 types each) |
+| `$0850`–`$085F` | 16 | Streamed AI entry pointers and fused-bank base pointers (6 types each) |
 | `$0860`–`$0876` | 23 | Custom-skeleton BSS and quick-save latches |
 | `$0877`–`$08F8` | 130 | Free during play |
 | `$08F9`–`$08FB` | 3 | `REBOOT_STUB` (`JMP reboot_game`) |
@@ -204,8 +204,8 @@ map plus the worst room's banks; load peak is packed map plus `LEVEL_PREFIX`.
 `MAP_MAX_BYTES` 4096 is a packed-map cap; prefix is extra.
 
 Enemy bank bytes (from `enemy_sizes.asm`, including QAI1 header, optional
-relocatable behavior code, pose data, SFX, and clip events): human 1130,
-baron 1800, pinky 1482, imp 1965.
+relocatable behavior code, pose data, SFX, and clip events): human 1368,
+turnkey 1919, strider 1521, scorpion 2097, skate 1521, moth 2097 (2026-12-14).
 
 Current gate (`build-report.json`, avail 6975, `LEVEL_PREFIX` 2239):
 

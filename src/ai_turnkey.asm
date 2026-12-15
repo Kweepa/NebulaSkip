@@ -1,6 +1,6 @@
-; Streamed Baron. Claw in melee, fireball in missile. Linked at AI_LINK_BASE.
+; Streamed Turnkey (was the Baron). Claw in melee, fireball in missile. Linked at AI_LINK_BASE.
 !cpu 6502
-!to "../enemies/ai_baron.bin", plain
+!to "../enemies/ai_turnkey.bin", plain
 !source "mem.asm"
 !source "zp.asm"
 !source "map_counts.asm"
@@ -10,7 +10,7 @@
 !source "ai_game_syms.asm"
 
 *= AI_LINK_BASE
-ai_baron_entry
+ai_turnkey_entry
 	cmp #AI_CMD_FIRE
 	bne +
 	jmp .fire
@@ -35,15 +35,15 @@ ai_baron_entry
 +
 	rts
 
-; One baron still up: hide every door (the entrance too). Both dying or
-; dead: show them. Barons share one room, so this is the whole map.
+; One turnkey still up: hide every door (the entrance too). Both dying or
+; dead: show them. Turnkeys share one room, so this is the whole map.
 .dying
 	ldx #0
 .dy_scan
 	cpx map_nenemies
 	bcs .dy_show
 	+lda_mx en_type
-	cmp #ENT_BARON
+	cmp #ENT_TURNKEY
 	bne .dy_scan_n
 	lda en_state,x
 	cmp #EN_DYING
@@ -230,7 +230,7 @@ ai_baron_entry
 	lda #RKT_OWN_EN
 	jsr rkt_fill_slot
 	ldx obj_i
-	lda #RKT_F_FIREBALL | RKT_F_BARON
+	lda #RKT_F_FIREBALL | RKT_F_TURNKEY
 	sta gr_flags,x
 	jmp .z_aim
 .throw_rts

@@ -46,9 +46,9 @@ The directory holds 31 files in a 512-byte buffer that is already full. One imag
 | Limit | Value | Consequence |
 | :--- | :--- | :--- |
 | Ship chart | 13 usable rows, one node each | 11-12 maps fit. 13 is the ceiling. |
-| Contract list | 6 rows on screen, 16 in the save mask | Fine if only open contracts are listed (never more than 3 here). |
+| Contract list | 6 rows on screen, scrolls; 16 in the save mask | Fine. |
 | Shop list | 6 rows on screen, bought items disappear | 5 used. |
-| Terminal text (segment E) | 808 B spare | 7 more contracts need ~1.3 KB. Move the text to bank 2 or 3, both empty. |
+| Terminal text (segment E) | 679 B spare | 7 more contracts need ~1.3 KB. Move the text to bank 2 or 3, both empty. |
 | Enemies | 4 types, 12-16 points each | Section 6. |
 | Map size | 4096 B packed, tune excluded | Syzygy is ~25 B under. This is memory, not disk. Syzygy only loads humans, so the cap can probably go up ~1 KB for maps like it. |
 | Per map | 32 rooms, 24 enemies, 16 triggers (8 per room), 8 elevators | |
@@ -187,7 +187,7 @@ row 14     Tarn
 | 3 | Relay Nine | Station | S | Dead Air | Mostly outside the hull | Suited humans | Signal | proposed |
 | 3 | The Breakers | Ships | M | The Chop Shop Four | Crossing between two hulls | Suited humans | Cold Storage | proposed |
 | 3 | Tilt Station | Station | S | The Pool Sharks | You're on the pool table | | Night Watch | proposed |
-| 4 | Cinder | Refinery moon | M | The Night Shift | Moving machinery, lasers | Slag crab (maybe) | Undertow | proposed |
+| 4 | Cinder | Refinery moon | M | The Night Shift | Moving machinery, lasers | Slag moth | Undertow | proposed |
 | 4 | Hulk Penitent | Ship | M | The Skeleton Crew | The same corridor, again and again | Turnkey | Long Dark | proposed |
 | 5 | Port Aphelion | Station | S | The Lenders | Perihelion, but clean | Turnkey | Harbor Lights | proposed |
 
@@ -210,7 +210,7 @@ Spare tune: Outpost. Slot 12 is open.
 
 Places and prices are proposed. The rig and docking fees stay cheap: they are the tutorial, not gear.
 
-That is 8 shop rows with a recharge, and the screen shows 6. Bought and found items drop off the list, so pin the debt to the top, show the next five unowned, and let the rest move up as they go.
+That is 8 shop rows with a recharge, and the screen shows 6. The list scrolls [built], and bought and found items drop off it. Put the debt first.
 
 Keycards (alpha red, beta blue, gamma yellow) are per map and dropped when you leave. They gate *within* a map; gear gates *between* maps.
 
@@ -227,7 +227,7 @@ The four items above open things. These don't: they're permanent, so more of the
 | **Overcharged coil** | Cinder | The pistol hits harder, in time for the Turnkeys |
 | **The Penitent's bell** | Hulk Penitent | Story only: proof of what the lenders did, and the reason to go after them |
 
-- Found only, never sold. The shop list is already longer than its screen.
+- Found only, never sold. They'd only pad the shop list.
 - Each is a bit in `shop_owned`: 5 used, 2 more for charges and the suit, 4 for these, 5 left.
 - Nothing to draw but the pickup, so each counts as a prop in its room.
 - The Receiver reads the per-map records (engine 1), plus a bounty total for maps you haven't visited.
@@ -304,7 +304,7 @@ Imp, Pinky and Baron are Doom's and all go. [agreed] Human stays.
 - 5 or so clips: stand, walk, attack, pain, death. 33-48 frames each today. The old ones were traced from Doom's art; new creatures are posed by hand in the editor, and that's most of the work.
 - A behaviour. Keep the old ones and swap the bodies: Pinky's is "run in and bite", the Imp's is "throw, or claw up close", the Baron's is the slow tank.
 - A bank of 1.4-2.1 KB, 11-17 sectors. Two types per room.
-- The type tables are sized for 4. This plan has 6: Human, Strider, Scorpion, Broodmother, Skate, Turnkey. Five if the Broodmother can be a scaled-up Scorpion.
+- The type tables hold 6: Human, Turnkey, Strider, Scorpion, Skate, Moth. Turnkey, Strider and Scorpion are the old Baron, Pinky and Imp, renamed and not yet re-posed. Skate is a dummy (a copy of the Strider). Moth has its own behaviour on the Scorpion's body. The Broodmother is a scaled-up Scorpion, not a type of its own.
 
 ### The cast [bird and scorpion from Steve, the rest proposed]
 
@@ -315,7 +315,21 @@ Imp, Pinky and Baron are Doom's and all go. [agreed] Human stays.
 | **Broodmother** | Zuzax, beside Kask | The same scorpion, bigger | Slow, tough, guards one room | Baron |
 | **Skate** | Tarn | A flat ray with a whip tail | Slides in straight lines across the ice and can't turn until it hits something. Same rule as you | New |
 | **Turnkey** | Penitent, Aphelion | Tall prison robot: box torso, one arm a ring of keys | Walks its block for ever. Slow, very hard to kill, better avoided | Baron |
-| **Slag crab** | Cinder | | Only if there's time | |
+| **Slag moth** | Cinder | A butterfly: thin body, two big wings that beat | Hovers above the floor and crosses gaps you can't. Holds off and lobs fireballs | Imp's fireball, Quake64's Scrag movement |
+
+### Slag moth [Steve; behaviour built 2026-12-15, body still the Scorpion's]
+
+Replaces the slag crab. Something that lives in the refinery's heat, drawn to the furnaces.
+
+- **Body:** about 12 points. Head, thorax and tail on one line, two antennae, and three points a wing (root, fore tip, hind tip) so each wing reads as two lobes. One more point for the fireball's muzzle.
+- **Clips:** the wing beat is the stand and walk clip, a short loop of the wing tips swinging up and down about the body line. Attack is a wing snap forward. Death drops it, wings folded.
+- **Fires fireballs:** a red circle. Reuse the Imp's fireball (`RKT_F_FIREBALL`: clears on impact, no splash). Slower to reattack than the Imp.
+- **Hovers:** it keeps its height and is never snapped to the floor. A step is legal if there is any floor under it at any depth, so it crosses pits, slag channels and gaps between machines that the player has to go round. Quake64's Scrag does exactly this (`enemy_try_step` / `enemy_patrol_step` skip the floor snap, `enemy_floor_ok` takes any floor below), so it's a type check in three places, not a new mover.
+- **Holds off:** inside about 12 units with a clear shot it stops closing and sidesteps left or right between shots, like the Scrag's hold bubble. It doesn't back off.
+- **Dies over a gap:** it falls to whatever floor is below, as the Scrag does, landing on the last death frame. Enemies drop no loot in this build, so nothing is lost down a pit.
+- **Rooms:** it suits the fight rooms between Cinder's machines. A moth over a pit can only be shot, never reached, which is the point of it. Put cover on the near side.
+- **Height:** the placed Y in the editor is the hover height. Place it a few units above the floor.
+- **Heap:** its bank is 2.2 KB. A Moth sharing a room with a Scorpion is over MAPD's heap by 317 bytes, and an over-heap room hangs on load. Give moths a room to themselves or pair them with the Human.
 
 One per planet is the target. Stations and ships get people and machines, which suits the story: nothing lives out there except what somebody sent. Syzygy stays human, it has no room for anything else.
 
@@ -352,9 +366,11 @@ This is close to free. A jump already locks your heading and carries you at walk
 
 1. The freight elevator needs the Batty Boys contract.
 2. The ship needs the docking fee.
-3. A map needs its contract accepted. **All contracts are on offer from the start**, so once the fee is paid everything is open.
+3. A map needs its contract accepted. Three are on offer from the start, Zuzax after 6 scans.
 
 ### Progression [proposed]
+
+The acts are the order the gear suggests, not a sequence the contracts enforce.
 
 ```text
 ACT 1   Perihelion -> Syzygy Rock                     find mining charges
@@ -376,21 +392,23 @@ ACT 5   Port Aphelion                                 pay or shoot
 | Cinder | Squid | Overcharged coil | Charges |
 | Hulk Penitent | All four | The Penitent's bell | |
 
-Each item in bold is needed on the map where you find it, soon after you find it, and then on older maps. All three Act 2 contracts are on offer at once. Tarn and Zuzax let you in without boost, but not far.
+Each item in bold is needed on the map where you find it, soon after you find it, and then on older maps. Tarn and Zuzax let you in without boost, but not far.
 
-### What unlocks a contract [proposed]
+### Contracts [agreed, built 2026-12-14]
 
-Scanning the **leader**, the highest bounty on the map, closes the contract. Closed contracts leave the list, so it never needs to scroll.
+**Gear is what gates the game, not contracts.** Contracts arrive slowly, but in no fixed order: nothing waits for one particular contract to be finished.
 
-| When | On offer |
-| :--- | :--- |
-| Start | The Batty Boys |
-| Batty Boys closed | The Deepcut Crew |
-| Deepcut Crew closed | Kyllin's Band, Cold Callers, Zuzax Reavers |
-| Vacsuit found | Dead Air, Chop Shop Four, Pool Sharks |
-| All of Act 2 and 3 closed | The Night Shift |
-| Night Shift closed | The Skeleton Crew |
-| Skeleton Crew closed | The Lenders |
+- **Closing:** a contract closes when **every** target on its map is scanned, then leaves the list. The rig says "contract closed". So Deepcut stays open until you come back with the boost for Yan Koss.
+- **Offering:** each contract has a number in `bounties.csv` (6th column): how many targets, on any map, you must have scanned before it's listed. 0 = from the start. At least two must be 0.
+- The list scrolls when it's longer than the screen. So does the shop.
+- One contract per map.
+
+| Contract | Scans needed |
+| :--- | ---: |
+| The Batty Boys, The Deepcut Crew, Bob Kyllin's Band | 0 |
+| The Zuzax Reavers | 6 |
+
+The 6 is a placeholder, and so is which three come first. [proposed] Kyllin's Band can't close yet: Verdan has no bounty targets. Later contracts get a number when their maps have targets to count.
 
 ### Reasons to go back
 
@@ -535,7 +553,7 @@ Scanning the **leader**, the highest bounty on the map, closes the contract. Clo
 
 **Structure:** the squid and laser map. Each puzzle room has a panel, one thing that moves, two plain boxes and no enemies. Lower the block to make a step. Raise the piston to clear a door, or to hide behind from a beam. Then come back through the same room from the other side and use the same machine differently. Fights happen in the rooms between.
 
-**Enemies:** humans. Slag crabs if they get made.
+**Enemies:** humans and slag moths. Moths hold the rooms with pits and channels, where they can hover where you can't stand.
 
 **Unique:** the Overcharged coil, behind the hardest machine.
 
@@ -616,10 +634,10 @@ In order. The first two unblock everything else.
    - **Dying puts you back to how things were when you landed**: the map, bits, contracts, shopping and star chart. HP and armour reset as before. [proposed, built that way]
    - Quicksave writes the records that changed since the last save, then the current state. They take the last 102 sectors of the disk.
    - Still to add when it exists: terminal hacked (1 bit a map).
-2. **Contracts must close.** A `bounty_done` mask set by scanning the leader. It drives which contracts are listed.
+2. ~~Contracts must close.~~ Built 2026-12-14. `bounty_done` (mask) and `scan_n` (targets scanned) decide which contracts are listed. Both are saved, and dying puts them back like the rest.
 3. ~~Scanner beep.~~ Built.
 4. **Directory search a sector at a time**, before the 32nd file. There are 23 now.
-5. **Shop list longer than the screen**: pinned debt row, found items sharing the shop's owned bits.
+5. **Debt row at the top of the shop**, and found items sharing the shop's owned bits. Scrolling is built.
 6. **Terminal text out of segment E**, before the fifth or sixth contract.
 7. **More than 4 enemy types**, and the Doom three replaced.
 8. **Mining charges**: place, explode (the `rkt_*` explosion was kept for this), open a `Crack` door.
@@ -633,8 +651,8 @@ In order. The first two unblock everything else.
 
 ## 11. Build order
 
-1. Closing contracts (engine 2). Map memory is done.
-2. Make the four maps play in order: Zuzax gates, contract unlocking, first-pass bounty values.
+1. ~~Map memory, closing contracts, contracts offered gradually.~~ Done.
+2. Make the four maps gate on gear: Zuzax's boost gates, bounty targets on Verdan, first-pass bounty values.
 3. **The Scorpion**, in place on Zuzax. It's the first hand-posed creature, so it shows what the others will cost.
 4. Verdan, with charges, boost and the Strider.
 5. Port Aphelion with the paid ending. **The game can now be finished**, at five maps.
@@ -671,3 +689,9 @@ Every step after 5 makes a complete game bigger, so it can stop anywhere. Until 
 - The dead stay where they fell and can be scanned at any time.
 - The scanner beeps when a body in the room needs scanning.
 - Bits are for paying off the debt, in instalments.
+
+### Settled 2026-12-14
+
+- Not linear: gear gates progress, not contracts.
+- Two or three contracts on offer at the start, the rest added slowly. The list scrolls.
+- A contract closes only when all its targets are scanned.

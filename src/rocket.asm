@@ -1,6 +1,6 @@
 ; Projectiles fly straight and explode on impact. Faction owner (contact
 ; skips allies; splash does not). One explosion at a time via fx_on.
-; Fireballs are imp and baron shots: clear on impact, no splash. Barrels
+; Fireballs are scorpion, moth and turnkey shots: clear on impact, no splash. Barrels
 ; and any player-owned projectile detonate through rkt_explode.
 !zone rocket
 
@@ -466,7 +466,7 @@ rkt_hit_player
 rkt_fireball_hit
 	ldx obj_i
 	lda gr_flags,x
-	and #RKT_F_BARON
+	and #RKT_F_TURNKEY
 	beq +
 	lda #30
 	bne ++

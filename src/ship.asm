@@ -82,7 +82,7 @@ b5_pw_hi
 
 ; ------------------------------------------------------------------
 ; bty_apply — unlock the remote door of every accepted bounty / bought shop item whose
-; map is the current one (bounties.csv and shop.csv 5th column, baked by genmap.py into
+; map is the current one (bounties.csv 7th, shop.csv 5th column, baked by genmap.py into
 ; bty_door.asm). bty_door_bit is the item's bit in the 32-bit mask bounty_acc..shop_owned_h
 ; (mem.asm: contiguous; bounty i = bit i, shop item i = bit 16+i).
 ; Idempotent. Needs the map bound, so it runs after world_init and after the

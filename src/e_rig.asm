@@ -308,10 +308,33 @@ r_pay
 	lda #SOUND_ITEMUP
 	jsr play_sound
 	jsr t_rbegin
+	inc scan_n				; puts more contracts on offer at the terminal
+	bne .rp_c
+	dec scan_n
+.rp_c
 	lda #<t_s_rpaid
-	ldy #>t_s_rpaid
+	sta src_ptr
+	lda #>t_s_rpaid
+	sta src_ptr + 1
+	lda rig_last
+	beq .rp_msg
+	ldx #BTY_N - 1				; last target on this map: its contract closes
+.rp_cl
+	lda bty_map,x
+	cmp level_num
+	bne .rp_cn
+	lda #BM_DONE
+	jsr t_setbit
+	lda #<t_s_rclosed
+	sta src_ptr
+	lda #>t_s_rclosed
+	sta src_ptr + 1
+.rp_cn
+	dex
+	bpl .rp_cl
+.rp_msg
 	ldx #1
-	jsr t_str
+	jsr t_puts
 	lda #13
 	jsr t_blit
 	lda #RIG_DONE

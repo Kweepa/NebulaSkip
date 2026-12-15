@@ -4711,15 +4711,24 @@ const SPRITE_MAX_VERTS = 16;
 const SPRITE_MAX_LINES = 32;
 const ENEMY_DOS = {
   Human: "human",
-  Baron: "baron",
-  Pinky: "pinky",
-  Imp: "imp",
+  Turnkey: "turnkey",
+  Strider: "strider",
+  Scorpion: "scorpion",
+  Skate: "skate",
+  Moth: "moth",
 };
+/** Type names before the 2026-12 rename. Maps saved with these load as the new type. */
+const LEGACY_ENEMY_NAME = { Baron: "Turnkey", Pinky: "Strider", Imp: "Scorpion" };
+function enemyTypeName(name) {
+  return LEGACY_ENEMY_NAME[name] || name;
+}
 const DOOM_SPRITE_PREFIX = {
   Human: "POSS",
-  Imp: "TROO",
-  Pinky: "SARG",
-  Baron: "BOSS",
+  Scorpion: "TROO",
+  Strider: "SARG",
+  Turnkey: "BOSS",
+  Skate: "SARG",
+  Moth: "TROO",
 };
 const WEAPON_VERT = 12;
 
@@ -6548,7 +6557,7 @@ function normalizeClips(raw, frameCount) {
 const ENEMY_TYPES = [
   { name: "Human", hp: 4, scale: [1, 1, 1], rest: { 12: [0, 1, 8] } },
   {
-    name: "Baron",
+    name: "Turnkey",
     hp: 200,
     scale: [1.5, 1.45, 1.2],
     rest: {
@@ -6560,25 +6569,40 @@ const ENEMY_TYPES = [
     },
   },
   {
-    name: "Pinky",
+    name: "Strider",
     hp: 30,
     scale: [1.35, 1.15, 1.25],
     rest: { 3: [0, 2, 2], 12: [4, -2, 8] },
   },
   {
-    name: "Imp",
+    name: "Scorpion",
+    hp: 12,
+    scale: [0.9, 0.85, 0.9],
+    rest: { 12: [0, 1, 8] },
+  },
+  // Dummies: copies of the Strider and Scorpion until they get their own bodies.
+  {
+    name: "Skate",
+    hp: 30,
+    scale: [1.35, 1.15, 1.25],
+    rest: { 3: [0, 2, 2], 12: [4, -2, 8] },
+  },
+  {
+    name: "Moth",
     hp: 12,
     scale: [0.9, 0.85, 0.9],
     rest: { 12: [0, 1, 8] },
   },
 ];
 
-/** Flinch when rnd8 is below this. Imp, pinky, and baron override. */
+/** Flinch when rnd8 is below this. Every type but Human overrides. */
 const DEFAULT_ENEMY_PAIN_CHANCE = 0x80;
 const ENEMY_PAIN_CHANCE_BY_NAME = {
-  Imp: 0xff,
-  Pinky: 0xff,
-  Baron: 0,
+  Scorpion: 0xff,
+  Strider: 0xff,
+  Turnkey: 0,
+  Skate: 0xff,
+  Moth: 0xff,
 };
 
 function defaultEnemyHp(name) {
@@ -7406,7 +7430,7 @@ function enemyPreviewFrame(template) {
 
 /** src/mem.asm ANIM_MS. Doom types in enemy.asm advance every other tick. */
 const ANIM_MS = 100;
-const DOOM_SLOW_WALK = new Set(["Human", "Baron", "Pinky", "Imp"]);
+const DOOM_SLOW_WALK = new Set(["Human", "Turnkey", "Strider", "Scorpion", "Skate", "Moth"]);
 
 function walkStepMs(name) {
   return DOOM_SLOW_WALK.has(name) ? ANIM_MS * 2 : ANIM_MS;
@@ -7668,21 +7692,35 @@ const MAP_HDR_BYTES = 23;
 const PAIN_MAX = 4;
 const ROLE_CLIPS = {
   Human: { stand: ["stand"], alert: ["stand"], run: ["walk"], walk: ["walk"], attack: ["missile"] },
-  Baron: {
+  Turnkey: {
     stand: ["stand"],
     alert: ["stand"],
     run: ["walk"],
     walk: ["walk"],
     attack: ["attack"],
   },
-  Pinky: {
+  Strider: {
     stand: ["stand"],
     alert: ["stand"],
     run: ["walk"],
     walk: ["walk"],
     attack: ["melee"],
   },
-  Imp: {
+  Scorpion: {
+    stand: ["stand"],
+    alert: ["stand"],
+    run: ["walk"],
+    walk: ["walk"],
+    attack: ["attack"],
+  },
+  Skate: {
+    stand: ["stand"],
+    alert: ["stand"],
+    run: ["walk"],
+    walk: ["walk"],
+    attack: ["melee"],
+  },
+  Moth: {
     stand: ["stand"],
     alert: ["stand"],
     run: ["walk"],
@@ -9073,7 +9111,7 @@ function parseObjects(list) {
     }
     if (o.kind === "enemy" || o.kind === "spawn") {
       if (o.kind === "enemy") {
-        const name = o.enemy || "";
+        const name = enemyTypeName(o.enemy || "");
         if (!ENEMY_TYPES.some((t) => t.name === name)) continue;
         obj.enemy = name;
         const et = clampTag(o.tag);
@@ -9233,7 +9271,7 @@ function parseEditorState(raw) {
   d.neighbourDraw = !!raw.neighbourDraw;
   d.roomsOnlyDraw = !!raw.roomsOnlyDraw;
   if (Array.isArray(raw.selectedIds)) d.selectedIds = raw.selectedIds.map(String);
-  if (typeof raw.enemy === "string" && raw.enemy) d.enemy = raw.enemy;
+  if (typeof raw.enemy === "string" && raw.enemy) d.enemy = enemyTypeName(raw.enemy);
   d.frameIndex = Math.max(0, num(raw.frameIndex, 0) | 0);
   d.clipIndex = Math.max(0, num(raw.clipIndex, 0) | 0);
   d.frameLocal = Math.max(0, num(raw.frameLocal, 0) | 0);
@@ -9468,6 +9506,187 @@ function normalizeDocument(raw) {
     doc.enemies = createAllCreatures().filter((e) => DOOM_SPRITE_PREFIX[e.name]);
   }
   return doc;
+}
+
+// ---- Bone lengths (Shift/Ctrl stick drags, Fit) ----
+
+/** First stick frame of the stand clip: the reference bone lengths. null when there is none. */
+function standRefFrame(enemy) {
+  const found = findPoseClip(enemy?.clips || [], "stand");
+  const fr = enemy?.frames?.[found ? found[0] : -1];
+  return Array.isArray(fr) && fr.length ? fr : null;
+}
+
+/**
+ * Spanning tree of the stick lines over verts 0..n-1. Each connected part is rooted at its
+ * best-connected vertex (lowest index on ties). parent[i] is -1 for a root or a loose vertex;
+ * order is root-first, so a parent always comes before its children.
+ */
+function boneTree(lines, n) {
+  const adj = Array.from({ length: n }, () => []);
+  for (const [a, b] of lines || []) {
+    if (a === b || a < 0 || b < 0 || a >= n || b >= n) continue;
+    if (!adj[a].includes(b)) adj[a].push(b);
+    if (!adj[b].includes(a)) adj[b].push(a);
+  }
+  const parent = new Array(n).fill(-1);
+  const seen = new Array(n).fill(false);
+  const order = [];
+  const byDegree = [...Array(n).keys()].sort((p, q) => adj[q].length - adj[p].length || p - q);
+  for (const root of byDegree) {
+    if (seen[root]) continue;
+    seen[root] = true;
+    const queue = [root];
+    for (let qi = 0; qi < queue.length; qi++) {
+      const v = queue[qi];
+      order.push(v);
+      for (const w of adj[v]) {
+        if (seen[w]) continue;
+        seen[w] = true;
+        parent[w] = v;
+        queue.push(w);
+      }
+    }
+  }
+  return { adj, parent, order };
+}
+
+/** clampVertFor, but rounding to the nearest grid step instead of truncating. */
+function snapVertFor(enemy) {
+  const clamp = clampVertFor(enemy);
+  return enemyHasSprites(enemy) ? clamp : (n) => clamp(Math.round(n));
+}
+
+function vlen(x, y, z) {
+  return Math.sqrt(x * x + y * y + z * z);
+}
+
+/**
+ * The bone a length-locked drag of vertex vi keeps: { pivot, len } with len from stand frame 1,
+ * or null (no stand clip, loose vertex, or a zero-length reference bone). The pivot is vi's
+ * parent toward the skeleton root; for the root itself, its best-connected neighbour.
+ */
+function bonePivotFor(enemy, frame, vi) {
+  const ref = standRefFrame(enemy);
+  if (!ref || !Array.isArray(frame)) return null;
+  const n = Math.min(ref.length, frame.length);
+  if (vi < 0 || vi >= n) return null;
+  const { adj, parent } = boneTree(enemy.lines, n);
+  let pivot = parent[vi];
+  if (pivot < 0) {
+    for (const w of adj[vi]) if (pivot < 0 || adj[w].length > adj[pivot].length) pivot = w;
+  }
+  if (pivot < 0) return null;
+  const a = ref[vi];
+  const b = ref[pivot];
+  const len = vlen(a.x - b.x, a.y - b.y, a.z - b.z);
+  return len > 0 ? { pivot, len } : null;
+}
+
+/**
+ * Shift drag: `target` follows the mouse in the drag plane (unit normal n); move it along n
+ * so it sits `len` from `pivot`. side (+1/-1) picks which side of the plane when both fit.
+ * Past the circle's rim it stays on the rim in the plane.
+ */
+function lockBoneLength(pivot, len, target, n, side) {
+  const dx = target.x - pivot.x;
+  const dy = target.y - pivot.y;
+  const dz = target.z - pivot.z;
+  const dn = dx * n.x + dy * n.y + dz * n.z;
+  const ix = dx - dn * n.x;
+  const iy = dy - dn * n.y;
+  const iz = dz - dn * n.z;
+  const r = vlen(ix, iy, iz);
+  if (r >= len) {
+    const k = r > 0 ? len / r : 0;
+    return { x: pivot.x + ix * k, y: pivot.y + iy * k, z: pivot.z + iz * k };
+  }
+  const h = Math.sqrt(len * len - r * r) * (side < 0 ? -1 : 1);
+  return { x: pivot.x + ix + n.x * h, y: pivot.y + iy + n.y * h, z: pivot.z + iz + n.z * h };
+}
+
+/**
+ * Ctrl drag: `orig` swung `angle` radians (screen counter-clockwise) around the view axis
+ * through `pivot`, at distance `len`. u = world direction of screen-right, w = screen-up,
+ * f = into the screen (an orthonormal set).
+ */
+function swingBone(pivot, len, orig, u, w, f, angle) {
+  let ox = orig.x - pivot.x;
+  let oy = orig.y - pivot.y;
+  let oz = orig.z - pivot.z;
+  let d = vlen(ox, oy, oz);
+  if (!(d > 0)) {
+    ox = w.x;
+    oy = w.y;
+    oz = w.z;
+    d = 1;
+  }
+  const k = len / d;
+  const a = (ox * u.x + oy * u.y + oz * u.z) * k;
+  const b = (ox * w.x + oy * w.y + oz * w.z) * k;
+  const c = (ox * f.x + oy * f.y + oz * f.z) * k;
+  const cs = Math.cos(angle);
+  const sn = Math.sin(angle);
+  const a2 = a * cs - b * sn;
+  const b2 = a * sn + b * cs;
+  return {
+    x: pivot.x + a2 * u.x + b2 * w.x + c * f.x,
+    y: pivot.y + a2 * u.y + b2 * w.y + c * f.y,
+    z: pivot.z + a2 * u.z + b2 * w.z + c * f.z,
+  };
+}
+
+/**
+ * Fit: give every bone of frames[fi] its stand-frame-1 length, keeping each bone's direction.
+ * Walks the bone tree from the root so a limb moves with what it hangs from; lines that close a
+ * loop are not forced. Rounded to the grid. Returns verts moved, or -1 with no stand clip.
+ */
+function fitBonesToStand(enemy, fi) {
+  const ref = standRefFrame(enemy)?.map((v) => ({ x: v.x, y: v.y, z: v.z }));
+  const frame = enemy?.frames?.[fi];
+  if (!ref || !Array.isArray(frame)) return -1;
+  const n = Math.min(ref.length, frame.length);
+  const { parent, order } = boneTree(enemy.lines, n);
+  const clamp = snapVertFor(enemy);
+  const old = frame.map((v) => ({ x: v.x, y: v.y, z: v.z }));
+  const moved = new Set();
+  for (const i of order) {
+    const p = parent[i];
+    if (p < 0) continue;
+    const rx = ref[i].x - ref[p].x;
+    const ry = ref[i].y - ref[p].y;
+    const rz = ref[i].z - ref[p].z;
+    const len = vlen(rx, ry, rz);
+    let dx = old[i].x - old[p].x;
+    let dy = old[i].y - old[p].y;
+    let dz = old[i].z - old[p].z;
+    let d = vlen(dx, dy, dz);
+    if (!(d > 0)) {
+      dx = rx;
+      dy = ry;
+      dz = rz;
+      d = len;
+    }
+    // Build on the parent's snapped position so the stored bone is what gets measured.
+    const base = frame[p];
+    const k = d > 0 ? len / d : 0;
+    const nx = clamp(base.x + dx * k);
+    const ny = clamp(base.y + dy * k);
+    const nz = clamp(base.z + dz * k);
+    const v = frame[i];
+    // Parent stayed put and this bone is already as close as the grid allows: leave it, so Fit twice is a no-op.
+    if (!moved.has(p)) {
+      const errOld = Math.abs(vlen(v.x - base.x, v.y - base.y, v.z - base.z) - len);
+      const errNew = Math.abs(vlen(nx - base.x, ny - base.y, nz - base.z) - len);
+      if (errOld <= errNew + 1e-9) continue;
+    }
+    if (nx === v.x && ny === v.y && nz === v.z) continue;
+    v.x = nx;
+    v.y = ny;
+    v.z = nz;
+    moved.add(i);
+  }
+  return moved.size;
 }
 
 
@@ -10701,7 +10920,7 @@ async function writeProjectDoc(doc) {
   return "file";
 }
 
-const ENEMY_FILE_DOS = ["human", "baron", "pinky", "imp"];
+const ENEMY_FILE_DOS = ["human", "turnkey", "strider", "scorpion", "skate", "moth"];
 
 async function enemyDir(create) {
   if (!projectDirHandle) return null;
@@ -15013,9 +15232,11 @@ class AnimView {
     }));
   }
 
-  #startGizmoDrag(gizmoHit, prim, p) {
+  #startGizmoDrag(gizmoHit, prim, p, dup = false) {
     this.opts.beginUndo?.();
     this.drag = {
+      // Ctrl: the first move extrudes a copy of each dragged vertex (joined by a line) and drags the copies.
+      dup,
       kind: gizmoHit.kind,
       axis: gizmoHit.axis,
       plane: gizmoHit.plane,
@@ -15110,6 +15331,11 @@ class AnimView {
       return;
     }
     if (e.button !== 0) return;
+    if (e.altKey && !this.#binding() && this.#startBoneDrag(e, p)) {
+      e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
     if (e.altKey) {
       e.preventDefault();
       this.drag = { kind: "orbit", last: p };
@@ -15118,12 +15344,20 @@ class AnimView {
     }
 
     const binding = this.#binding();
+    if (!binding && e.shiftKey && this.#startBoneDrag(e, p)) {
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!binding && (e.ctrlKey || e.metaKey) && this.#startExtrude(p)) {
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
     if (!binding) {
       const prim = this.#selectionAnchor();
       if (prim) {
         const gizmoHit = hitTranslateGizmo(prim.v, this.#cam(), this.cssW, this.cssH, p.x, p.y);
         if (gizmoHit) {
-          this.#startGizmoDrag(gizmoHit, prim, p);
+          this.#startGizmoDrag(gizmoHit, prim, p, !!this.opts.extrudeVerts && (e.ctrlKey || e.metaKey));
           this.canvas.setPointerCapture(e.pointerId);
           return;
         }
@@ -15227,6 +15461,44 @@ class AnimView {
       this.draw();
       return;
     }
+    if (this.drag.kind === "bone") {
+      this.#moveBone(p);
+      return;
+    }
+    if (this.drag.kind === "extrude") {
+      const d = this.drag;
+      if (Math.hypot(p.x - d.grab.x, p.y - d.grab.y) < 3) return;
+      const made = this.opts.extrudeVerts?.(d.indices);
+      if (!made) {
+        this.drag = { kind: "select" };
+        return;
+      }
+      // extrudeVerts opened the undo step; the drag below continues it.
+      if (made.length === 1) {
+        this.drag = { kind: "slide", index: made[0], lock: d.lock, orig: d.orig, undoStarted: true };
+      } else {
+        const n = { x: 0, y: 0, z: 0 };
+        n[d.lock] = 1;
+        this.drag = {
+          kind: "plane",
+          plane: d.lock === "x" ? "yz" : d.lock === "y" ? "xz" : "xy",
+          planeN: n,
+          grab: d.orig,
+          origs: made.map((i, k) => ({ i, ...d.origs[k] })),
+        };
+      }
+    }
+    if ((this.drag.kind === "axis" || this.drag.kind === "plane") && this.drag.dup) {
+      const d = this.drag;
+      if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < 3) return;
+      d.dup = false;
+      const made = this.opts.extrudeVerts?.(d.origs.map((o) => o.i));
+      if (!made) {
+        this.drag = { kind: "select", undoStarted: true };
+        return;
+      }
+      d.origs = d.origs.map((o, k) => ({ ...o, i: made[k] }));
+    }
     if (this.drag.kind === "axis") {
       const enemy = this.opts.getEnemy();
       const frame = this.opts.getFrame();
@@ -15311,6 +15583,117 @@ class AnimView {
     }
   }
 
+  /**
+   * Ctrl press on a stick vertex: once the mouse moves, a new vertex joined to it by a line is
+   * dragged out (opts.extrudeVerts adds it to every frame). On a selected vertex the whole
+   * selection is extruded. A Ctrl click without moving just selects.
+   */
+  #startExtrude(p) {
+    if (!this.#hasStick() || !this.opts.extrudeVerts) return false;
+    const vi = this.#hitVert(p.x, p.y);
+    if (vi < 0) return false;
+    const selected = this.opts.getSelectedVerts?.() || [];
+    const indices = selected.includes(vi) ? [vi, ...selected.filter((i) => i !== vi)] : [vi];
+    if (!selected.includes(vi)) this.opts.onSelectVert?.(vi, false);
+    const verts = this.opts.getEnemy().frames[this.opts.getFrame()];
+    const v = verts[vi];
+    this.drag = {
+      kind: "extrude",
+      indices,
+      origs: indices.map((i) => ({ x: verts[i].x, y: verts[i].y, z: verts[i].z })),
+      grab: p,
+      lock: this.#lockAxis(),
+      orig: { x: v.x, y: v.y, z: v.z },
+    };
+    this.draw();
+    return true;
+  }
+
+  /**
+   * Shift or Alt press on a stick vertex: drag it keeping its bone at the stand frame 1 length.
+   * Shift slides in the usual plane and moves along the plane normal to make up the length (a
+   * Shift click without moving still adds to the selection). Alt swings it about the view axis
+   * through the bone's other end. False when there is no reference bone, so the press falls
+   * through (Alt then orbits as before).
+   */
+  #startBoneDrag(e, p) {
+    if (!this.#hasStick()) return false;
+    const vi = this.#hitVert(p.x, p.y);
+    if (vi < 0) return false;
+    const enemy = this.opts.getEnemy();
+    const verts = enemy.frames[this.opts.getFrame()];
+    const bone = bonePivotFor(enemy, verts, vi);
+    if (!bone) return false;
+    const shift = e.shiftKey;
+    if (!shift) this.opts.onSelectVert?.(vi, false);
+    const v = verts[vi];
+    const piv = verts[bone.pivot];
+    const lock = this.#lockAxis();
+    const n = { x: 0, y: 0, z: 0 };
+    n[lock] = 1;
+    this.drag = {
+      kind: "bone",
+      mode: shift ? "shift" : "swing",
+      index: vi,
+      pivot: bone.pivot,
+      len: bone.len,
+      orig: { x: v.x, y: v.y, z: v.z },
+      grab: p,
+      lock,
+      n,
+      side: v[lock] - piv[lock] < 0 ? -1 : 1,
+      live: !shift,
+      undoStarted: false,
+    };
+    this.draw();
+    return true;
+  }
+
+  #moveBone(p) {
+    const d = this.drag;
+    if (!d.live) {
+      if (Math.hypot(p.x - d.grab.x, p.y - d.grab.y) < 3) return;
+      d.live = true;
+      this.opts.onSelectVert?.(d.index, true);
+    }
+    const enemy = this.opts.getEnemy();
+    const verts = enemy.frames[this.opts.getFrame()];
+    const v = verts?.[d.index];
+    const piv = verts?.[d.pivot];
+    if (!v || !piv) return;
+    const cam = this.#cam();
+    let next;
+    if (d.mode === "shift") {
+      const ray = screenRay(p.x, p.y, cam, this.cssW, this.cssH);
+      const hit = intersectPlane(ray.origin, ray.dir, d.orig, d.n);
+      if (!hit) return;
+      next = lockBoneLength(piv, d.len, hit.point, d.n, d.side);
+      const s = next[d.lock] - piv[d.lock];
+      if (s) d.side = s < 0 ? -1 : 1;
+    } else {
+      const ps = projectPoint(piv, cam, this.cssW, this.cssH);
+      if (!ps.ok) return;
+      const a0 = Math.atan2(ps.sy - d.grab.y, d.grab.x - ps.sx);
+      const a1 = Math.atan2(ps.sy - p.y, p.x - ps.sx);
+      const { forward, right, up } = lookVectors(this.orbit.yaw, this.orbit.pitch);
+      next = swingBone(piv, d.len, d.orig, right, up, forward, a1 - a0);
+    }
+    const snap = snapVertFor(enemy);
+    const x = snap(next.x);
+    const y = snap(next.y);
+    const z = snap(next.z);
+    if (x === v.x && y === v.y && z === v.z) return;
+    if (!d.undoStarted) {
+      this.opts.beginUndo?.();
+      d.undoStarted = true;
+    }
+    v.x = x;
+    v.y = y;
+    v.z = z;
+    this.opts.onChange?.();
+    this.draw();
+  }
+
   #lockAxis() {
     const { forward } = lookVectors(this.orbit.yaw, this.orbit.pitch);
     const ax = Math.abs(forward.x);
@@ -15369,6 +15752,7 @@ class AnimView {
     const orbitEnded =
       this.drag?.kind === "orbit" || this.drag?.kind === "zoom" || this.drag?.kind === "pan";
     if (this.drag?.kind === "box") this.#finishBox();
+    if (this.drag?.kind === "bone" && !this.drag.live) this.opts.onSelectVert?.(this.drag.index, true);
     if (this.drag?.kind === "axis" || this.drag?.kind === "plane" || this.drag?.undoStarted) {
       this.opts.endUndo?.();
     }
@@ -15815,6 +16199,104 @@ class ItemView {
     this.opts.onSelect?.();
     this.draw();
     return true;
+  }
+
+  /** M: weld the selected vertices (2+) into one at their centre, grid-rounded. Lines follow it. */
+  mergeSelection() {
+    const mesh = this.#mesh();
+    if (!mesh) return false;
+    const sel = [...new Set(this.selectedVerts)].filter((i) => i >= 0 && i < mesh.verts.length);
+    if (sel.length < 2) {
+      this.opts.onStatus?.("Select two or more vertices", true);
+      return false;
+    }
+    const avg = (k) => clampItemCoord(sel.reduce((t, i) => t + mesh.verts[i][k], 0) / sel.length);
+    const centre = { x: avg("x"), y: avg("y"), z: avg("z") };
+    const keep = Math.min(...sel);
+    const drop = new Set(sel.filter((i) => i !== keep));
+    const c = this.#mergeSpot(mesh, sel, keep, drop, centre);
+    if (!c) {
+      this.opts.onStatus?.("No free spot near the centre within the unique X/Z budget", true);
+      return false;
+    }
+    const verts = mesh.verts.map((v, i) => (i === keep ? { ...v, ...c } : v)).filter((_, i) => !drop.has(i));
+    const newIdx = [];
+    let n = 0;
+    mesh.verts.forEach((_, i) => {
+      newIdx[i] = drop.has(i) ? -1 : n++;
+    });
+    const seen = new Set();
+    const lines = [];
+    for (const [a0, b0] of mesh.lines) {
+      const a = newIdx[drop.has(a0) ? keep : a0];
+      const b = newIdx[drop.has(b0) ? keep : b0];
+      if (a === b) continue;
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      const k = `${lo}-${hi}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      lines.push([lo, hi]);
+    }
+    this.opts.beginUndo?.();
+    mesh.verts = verts;
+    mesh.lines = lines;
+    this.opts.endUndo?.();
+    this.selectedVerts = [newIdx[keep]];
+    this.selectedLines = [];
+    this.selectedSpheres = [];
+    this.opts.onChange?.();
+    this.opts.onSelect?.();
+    const off = c.x !== centre.x || c.y !== centre.y || c.z !== centre.z;
+    this.opts.onStatus?.(
+      off
+        ? `Merged ${sel.length} vertices at ${c.x}, ${c.y}, ${c.z} (nearest spot to the centre that is free and fits the unique X/Z budget)`
+        : `Merged ${sel.length} vertices at their centre`
+    );
+    this.draw();
+    return true;
+  }
+
+  /**
+   * Where a merge puts its vertex: the centre when that is free and keeps the unique X/Z budget,
+   * else the nearest quarter-grid spot that does. X and Z prefer values other points already use
+   * (they cost no budget); a spot on another vertex is skipped. null if nothing within 4 units fits.
+   */
+  #mergeSpot(mesh, sel, keep, drop, centre) {
+    const q = 1 / ITEM_POS_Q;
+    const others = mesh.verts.filter((_, i) => !sel.includes(i));
+    const cooked = [...others, ...(mesh.spheres || [])];
+    const around = (c0, used) => {
+      const set = new Set([c0, ...used]);
+      for (let k = 1; k <= 16; k++) {
+        set.add(clampItemCoord(c0 - k * q));
+        set.add(clampItemCoord(c0 + k * q));
+      }
+      return [...set];
+    };
+    const xs = around(centre.x, cooked.map((v) => v.x));
+    const zs = around(centre.z, cooked.map((v) => v.z));
+    const ys = around(centre.y, []);
+    const taken = new Set(others.map((v) => `${v.x},${v.y},${v.z}`));
+    let best = null;
+    let bestD = Infinity;
+    for (const x of xs) {
+      const dx = (x - centre.x) ** 2;
+      if (dx >= bestD) continue;
+      for (const z of zs) {
+        const dxz = dx + (z - centre.z) ** 2;
+        if (dxz >= bestD) continue;
+        for (const y of ys) {
+          const d = dxz + (y - centre.y) ** 2;
+          if (d >= bestD || taken.has(`${x},${y},${z}`)) continue;
+          const verts = mesh.verts.map((v, i) => (i === keep ? { x, y, z } : v)).filter((_, i) => !drop.has(i));
+          if (!this.#uniqueOk(verts)) continue;
+          best = { x, y, z };
+          bestD = d;
+        }
+      }
+    }
+    return best;
   }
 
   deleteSelection() {
@@ -18972,6 +19454,8 @@ function spriteHit(pack, prefix, letter, rot) {
  * Orthographic stick pane. Front edits X/Y. Left edits Z/Y.
  * Selection matches the perspective view: click a vertex or a line, drag a box on empty space,
  * Shift adds. A press on an already-selected vertex drags the whole selection.
+ * Shift or Alt drag of one vertex keeps its bone at the stand frame 1 length (see #startBoneDrag).
+ * Ctrl drag of a vertex drags out a new vertex joined to it by a line.
  */
 
 const STICK_GROUND_Y = 0.72;
@@ -19093,6 +19577,21 @@ class StickOrtho {
     if (this.opts.showWire?.() === false) return;
     const selected = this.opts.getSelected?.() || [];
     const hit = this.#hitVert(p.x, p.y);
+    if (hit >= 0 && (e.shiftKey || e.altKey) && this.#startBoneDrag(e, p, hit, selected)) {
+      e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (hit >= 0 && (e.ctrlKey || e.metaKey) && this.opts.extrudeVerts) {
+      // On a selected vertex the whole selection is extruded, else just this one.
+      const indices = selected.includes(hit) ? selected.slice() : [hit];
+      if (!selected.includes(hit)) this.opts.onSelect?.([hit]);
+      const verts = this.#verts();
+      this.drag = { kind: "extrude", x: p.x, y: p.y, indices, start: indices.map((i) => ({ ...verts[i] })) };
+      this.canvas.setPointerCapture(e.pointerId);
+      this.draw();
+      return;
+    }
     if (hit >= 0) {
       if (e.shiftKey) {
         // Shift only adds, as in the perspective view; no drag so a stray Shift-click can't move anything.
@@ -19126,6 +19625,85 @@ class StickOrtho {
     }
     this.drag = { kind: "box", start: p, end: p, additive: e.shiftKey };
     this.canvas.setPointerCapture(e.pointerId);
+  }
+
+  /**
+   * Length-locked drag of vertex vi about its bone's other end (stand frame 1 length).
+   * Shift: the view-plane coordinates follow the mouse and the depth coordinate makes up the
+   * length; a Shift click without moving still just adds to the selection.
+   * Alt: swing about the view axis through the other end. False when there is no reference bone.
+   */
+  #startBoneDrag(e, p, vi, selected) {
+    const verts = this.#verts();
+    const bone = bonePivotFor(this.#enemy(), verts, vi);
+    if (!bone) return false;
+    const shift = e.shiftKey;
+    if (!shift) this.opts.onSelect?.([vi]);
+    const horiz = this.opts.horiz === "z" ? "z" : "x";
+    const depth = horiz === "z" ? "x" : "z";
+    const v = verts[vi];
+    const piv = verts[bone.pivot];
+    this.drag = {
+      kind: "bone",
+      mode: shift ? "shift" : "swing",
+      x: p.x,
+      y: p.y,
+      index: vi,
+      pivot: bone.pivot,
+      len: bone.len,
+      orig: { x: v.x, y: v.y, z: v.z },
+      horiz,
+      depth,
+      side: v[depth] - piv[depth] < 0 ? -1 : 1,
+      selected: selected.slice(),
+      live: !shift,
+      undo: false,
+    };
+    return true;
+  }
+
+  #moveBone(p) {
+    const d = this.drag;
+    if (!d.live) {
+      if (Math.hypot(p.x - d.x, p.y - d.y) < 3) return;
+      d.live = true;
+      this.opts.onSelect?.(d.selected.includes(d.index) ? d.selected : [...d.selected, d.index]);
+    }
+    const enemy = this.#enemy();
+    const verts = this.#verts();
+    const v = verts?.[d.index];
+    const piv = verts?.[d.pivot];
+    if (!v || !piv) return;
+    const sign = this.#sign();
+    const axis = (k, s = 1) => ({ x: 0, y: 0, z: 0, [k]: s });
+    let next;
+    if (d.mode === "shift") {
+      const target = { ...d.orig };
+      target[d.horiz] += (sign * (p.x - d.x)) / this.px;
+      target.y += (d.y - p.y) / this.px;
+      next = lockBoneLength(piv, d.len, target, axis(d.depth), d.side);
+      const s = next[d.depth] - piv[d.depth];
+      if (s) d.side = s < 0 ? -1 : 1;
+    } else {
+      const ps = this.#toScreen(piv);
+      const a0 = Math.atan2(ps.y - d.y, d.x - ps.x);
+      const a1 = Math.atan2(ps.y - p.y, p.x - ps.x);
+      next = swingBone(piv, d.len, d.orig, axis(d.horiz, sign), axis("y"), axis(d.depth), a1 - a0);
+    }
+    const snap = snapVertFor(enemy);
+    const x = snap(next.x);
+    const y = snap(next.y);
+    const z = snap(next.z);
+    if (x === v.x && y === v.y && z === v.z) return;
+    if (!d.undo) {
+      this.opts.beginUndo?.();
+      d.undo = true;
+    }
+    v.x = x;
+    v.y = y;
+    v.z = z;
+    this.draw();
+    this.opts.onPose?.();
   }
 
   #hitLine(sx, sy) {
@@ -19197,6 +19775,21 @@ class StickOrtho {
       this.draw();
       return;
     }
+    if (this.drag.kind === "bone") {
+      this.#moveBone(p);
+      return;
+    }
+    if (this.drag.kind === "extrude") {
+      const d = this.drag;
+      if (Math.hypot(p.x - d.x, p.y - d.y) < 3) return;
+      const made = this.opts.extrudeVerts(d.indices);
+      if (!made) {
+        this.drag = { kind: "select" };
+        return;
+      }
+      // extrudeVerts opened the undo step; the vertex drag below continues it.
+      this.drag = { kind: "vert", x: d.x, y: d.y, indices: made, start: d.start, undo: true };
+    }
     if (this.drag.kind !== "vert") return;
     if (!this.drag.undo) {
       this.opts.beginUndo?.();
@@ -19223,8 +19816,14 @@ class StickOrtho {
 
   #onUp(e) {
     if (!this.drag) return;
-    const kind = this.drag.kind;
+    let kind = this.drag.kind;
     if (kind === "box") this.#finishBox();
+    if (kind === "extrude") kind = "select";
+    if (kind === "bone" && !this.drag.live) {
+      const d = this.drag;
+      this.opts.onSelect?.(d.selected.includes(d.index) ? d.selected : [...d.selected, d.index]);
+      kind = "select";
+    }
     if (this.drag.undo) this.opts.endUndo?.();
     this.drag = null;
     if (this.canvas.hasPointerCapture?.(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
@@ -19931,6 +20530,7 @@ const animView = new AnimView(document.getElementById("view-canvas"), {
     refreshPanels();
   },
   onSelectLine: selectEnemyLine,
+  extrudeVerts: extrudeStickVerts,
   onChange: () => {
     markDirty();
     refreshPanels();
@@ -20040,6 +20640,7 @@ function makeStickOrtho(id, horiz, rot, mirror = null) {
     getSelected: () => selectedVerts,
     getSelectedLines: () => selectedLines,
     onSelectLine: selectEnemyLine,
+    extrudeVerts: extrudeStickVerts,
     onSelect: (next) => {
       selectedVerts = next;
       selectedLines = [];
@@ -24221,7 +24822,7 @@ function renderInspector() {
     root.appendChild(row);
     const hint = document.createElement("p");
     hint.className = "muted";
-    hint.textContent = "Grid −4…4 · origin at 0,0,0 · Add Vert places at origin · Ctrl-drag a vertex to extrude a copy with a line · drop a vertex on another to merge.";
+    hint.textContent = "Grid −4…4 · origin at 0,0,0 · Add Vert places at origin · Ctrl-drag a vertex to extrude a copy with a line · drop a vertex on another to merge · M merges the selected verts at their centre.";
     root.appendChild(hint);
     buildItemFlags(root, itemMeshKey);
     buildItemSpheres(root, itemMeshKey);
@@ -24653,6 +25254,19 @@ function renderInspector() {
       editRow.append(addBtn, remBtn, copyBtn, pasteBtn, avgBtn);
       transport.appendChild(editRow);
     }
+    const fitRow = document.createElement("div");
+    fitRow.className = "btn-row anim-transport-btns";
+    const fitBtn = document.createElement("button");
+    fitBtn.type = "button";
+    fitBtn.textContent = "Fit";
+    fitBtn.title =
+      "Resize every bone in this frame to its length in stand frame 1, rounded to the grid. " +
+      "Bone directions are kept; each limb moves with the bone it hangs from. " +
+      "Shift+drag and Alt+drag a vertex hold that length while posing.";
+    fitBtn.disabled = !standRefFrame(e);
+    fitBtn.addEventListener("click", () => fitFrameBones(e));
+    fitRow.append(fitBtn);
+    transport.appendChild(fitRow);
     root.appendChild(transport);
     renderStandVarName(root, e, clip);
     renderClipSoundFields(root, e, clip);
@@ -24804,6 +25418,26 @@ function setFrameSprite(e, letter) {
   refreshAll();
 }
 
+function fitFrameBones(e) {
+  const fi = animView.opts.getFrame();
+  // Dry run on a copy so a no-op Fit leaves no undo step.
+  const frames = (e.frames || []).map((f, i) => (i === fi && Array.isArray(f) ? structuredClone(f) : f));
+  const moved = fitBonesToStand({ ...e, frames }, fi);
+  if (moved < 0) {
+    setStatus("Fit needs a stand clip", true);
+    return;
+  }
+  if (!moved) {
+    setStatus("Bones already match stand frame 1");
+    return;
+  }
+  pushUndo();
+  fitBonesToStand(e, fi);
+  markDirty();
+  refreshAll();
+  setStatus(`Fit: ${moved} vert${moved === 1 ? "" : "s"} moved to stand frame 1 bone lengths`);
+}
+
 function averageNeighborFrames(e) {
   const hit = currentSpriteClip(e);
   const len = hit?.clip.len | 0;
@@ -24846,6 +25480,48 @@ function addSpriteVert(e) {
   selectedLines = [];
   markDirty();
   refreshAll();
+}
+
+/**
+ * Ctrl-drag extrude in the stick views: for each index, a new vertex at its position in every
+ * frame, joined to it by a line. The copies become the selection. Opens an undo gesture the
+ * caller's drag closes. Returns the new indices (same order), or null when not allowed.
+ */
+function extrudeStickVerts(indices) {
+  const e = activeEnemy();
+  if (!enemyHasSprites(e)) {
+    setStatus("Ctrl-drag extrude is for sprite enemies; use V to bind a vertex", true);
+    return null;
+  }
+  const nv = stickCount(e);
+  const src = [...new Set(indices)].filter((i) => i >= 0 && i < nv);
+  if (!src.length) return null;
+  if (nv + src.length > SPRITE_MAX_VERTS) {
+    setStatus(`Vertex cap (${SPRITE_MAX_VERTS})`, true);
+    return null;
+  }
+  if (e.lines.length + src.length > SPRITE_MAX_LINES) {
+    setStatus(`Line cap (${SPRITE_MAX_LINES})`, true);
+    return null;
+  }
+  beginUndo();
+  for (const fr of e.frames) {
+    for (const i of src) {
+      const v = fr[i] || { x: 0, y: 0, z: 0 };
+      fr.push({ x: v.x, y: v.y, z: v.z });
+    }
+  }
+  const made = src.map((i, k) => {
+    e.lines.push([i, nv + k]);
+    return nv + k;
+  });
+  padSpriteJoints(e);
+  selectedVerts = made.slice();
+  selectedLines = [];
+  markDirty();
+  markUi();
+  refreshPanels();
+  return indices.map((i) => made[src.indexOf(i)] ?? -1);
 }
 
 function copySpriteSelection() {
@@ -24905,12 +25581,12 @@ function animHintText() {
   const e = activeEnemy();
   if (enemyHasSprites(e)) {
     const wire = stickWireOn ? "Space hide wireframe" : "Space show wireframe";
-    return `Left/front drag the on-screen axes · ${wire} · perspective orbits · V add vert · L add line · Del delete · Ctrl+C/V selection · Add/Remove frames · [ ] frames`;
+    return `Left/front drag the on-screen axes · Ctrl+drag a vert or the axes extrudes new verts + lines · Shift/Alt+drag vert keeps stand bone length (Shift slides, Alt swings) · ${wire} · perspective orbits · V add vert · L add line · M merge to centre · Del delete · Ctrl+C/V selection · Add/Remove frames · [ ] frames`;
   }
   if (pendingBind) {
     return "Box-select mesh verts · Shift add · V done · Esc cancels · F focus · RMB orbit";
   }
-  return "LMB select verts or a line · Shift add · V bind · L add line · M merge · Del delete · [ ] frames · F focus · MMB pan · Alt+LMB / RMB orbit · Alt+RMB zoom";
+  return "LMB select verts or a line · Shift add · Shift/Alt+drag vert keeps stand bone length (Shift slides, Alt swings) · V bind · L add line · M merge to centre · Del delete · [ ] frames · F focus · MMB pan · Alt+LMB (off a vert) / RMB orbit · Alt+RMB zoom";
 }
 
 function updateAnimHint() {
@@ -25030,47 +25706,86 @@ function addCustomLine(e) {
   animView.draw();
 }
 
+/**
+ * `want`, or when another vertex of frame `fr` (outside `skip`) sits there, the nearest grid spot
+ * within 4 steps that none does.
+ */
+function freeStickSpot(fr, skip, want, snap, step) {
+  const taken = new Set();
+  fr.forEach((v, i) => {
+    if (!skip.includes(i)) taken.add(`${v.x},${v.y},${v.z}`);
+  });
+  const key = (p) => `${p.x},${p.y},${p.z}`;
+  if (!taken.has(key(want))) return want;
+  let best = null;
+  let bestD = Infinity;
+  for (let dx = -4; dx <= 4; dx++) {
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dz = -4; dz <= 4; dz++) {
+        const d = dx * dx + dy * dy + dz * dz;
+        if (!d || d >= bestD) continue;
+        const p = { x: snap(want.x + dx * step), y: snap(want.y + dy * step), z: snap(want.z + dz * step) };
+        if (taken.has(key(p))) continue;
+        best = p;
+        bestD = d;
+      }
+    }
+  }
+  return best || want;
+}
+
+/**
+ * M: weld the selected stick verts (2+) into one at their centre in every frame, grid-rounded.
+ * In a frame where the centre is on another vertex, it steps to the nearest free grid spot.
+ */
 function mergeCustomVerts(e) {
-  if (selectedVerts.length !== 2) {
-    setStatus("Select two vertices", true);
+  ensureEnemyRig(e);
+  const nv = stickCount(e);
+  const sel = [...new Set(selectedVerts.map((i) => i | 0))].filter((i) => i >= 0 && i < nv);
+  if (sel.length < 2) {
+    setStatus("Select two or more vertices", true);
     return;
   }
-  ensureEnemyRig(e);
-  const keep = selectedVerts[0] | 0;
-  const drop = selectedVerts[1] | 0;
-  const nv = stickCount(e);
-  if (keep === drop || keep < 0 || drop < 0 || keep >= nv || drop >= nv) return;
   pushUndo();
+  const keep = Math.min(...sel);
+  const drop = new Set(sel.filter((i) => i !== keep));
+  const snap = snapVertFor(e);
+  const step = enemyHasSprites(e) ? 1 / 4 : 1;
+  for (const fr of e.frames) {
+    const pts = sel.map((i) => fr[i]).filter(Boolean);
+    if (!pts.length || !fr[keep]) continue;
+    const avg = (k) => snap(pts.reduce((t, v) => t + v[k], 0) / pts.length);
+    const spot = freeStickSpot(fr, sel, { x: avg("x"), y: avg("y"), z: avg("z") }, snap, step);
+    fr[keep] = { ...fr[keep], ...spot };
+  }
   const joints = e.mdlRig.jointVerts;
-  joints[keep] = [...new Set([...(joints[keep] || []), ...(joints[drop] || [])])].sort((a, b) => a - b);
-  const surv = keep > drop ? keep - 1 : keep;
-  const remap = (i) => (i === drop ? surv : i > drop ? i - 1 : i);
-  for (const fr of e.frames) fr.splice(drop, 1);
-  joints.splice(drop, 1);
+  joints[keep] = [...new Set(sel.flatMap((i) => joints[i] || []))].sort((a, b) => a - b);
+  const newIdx = [];
+  let n = 0;
+  for (let i = 0; i < nv; i++) newIdx[i] = drop.has(i) ? -1 : n++;
+  const remap = (i) => (i >= 0 && i < nv ? newIdx[drop.has(i) ? keep : i] : i);
+  for (let k = 0; k < e.frames.length; k++) e.frames[k] = e.frames[k].filter((_, i) => !drop.has(i));
+  e.mdlRig.jointVerts = joints.filter((_, i) => !drop.has(i));
   const seen = new Set();
   const lines = [];
   for (const [a, b] of e.lines) {
-    let x = remap(a);
-    let y = remap(b);
+    const x = Math.min(remap(a), remap(b));
+    const y = Math.max(remap(a), remap(b));
     if (x === y) continue;
-    if (x > y) {
-      const t = x;
-      x = y;
-      y = t;
-    }
     const key = x + "," + y;
     if (seen.has(key)) continue;
     seen.add(key);
     lines.push([x, y]);
   }
   e.lines = lines;
-  e.verts = nv - 1;
+  e.verts = nv - drop.size;
   e.weaponVert = remap(e.weaponVert ?? WEAPON_VERT);
-  selectedVerts = [surv];
+  selectedVerts = [newIdx[keep]];
   selectedLines = [];
   markDirty();
   persistMdlRigBackup();
   retargetMdlFrames({ status: true });
+  setStatus(`Merged ${sel.length} vertices at their centre`);
   refreshPanels();
   animView.draw();
 }
@@ -25797,6 +26512,11 @@ window.addEventListener("keydown", (e) => {
     if (k === "l") {
       e.preventDefault();
       itemView.addLineFromSelection();
+      return;
+    }
+    if (k === "m") {
+      e.preventDefault();
+      itemView.mergeSelection();
       return;
     }
   }

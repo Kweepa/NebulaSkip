@@ -49,9 +49,11 @@ FILES = [
     if (mapnames.MAP_DIR / f"cut{l.lower()}.prg").is_file()
 ] + [
     ("HUMAN", ROOT / "enemies" / "human.prg", None),
-    ("BARON", ROOT / "enemies" / "baron.prg", None),
-    ("PINKY", ROOT / "enemies" / "pinky.prg", None),
-    ("IMP", ROOT / "enemies" / "imp.prg", None),
+    ("TURNKEY", ROOT / "enemies" / "turnkey.prg", None),
+    ("STRIDER", ROOT / "enemies" / "strider.prg", None),
+    ("SCORPION", ROOT / "enemies" / "scorpion.prg", None),
+    ("SKATE", ROOT / "enemies" / "skate.prg", None),
+    ("MOTH", ROOT / "enemies" / "moth.prg", None),
 ]
 
 

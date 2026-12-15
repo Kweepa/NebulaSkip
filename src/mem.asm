@@ -162,7 +162,7 @@ MAP_SMC_BASE	= $0200
 
 ; Play BSS: default VIC matrix / leftover boot. VIC matrix in play is $C000.
 ; map_bss.asm occupies $0400–$0515 (play BSS starts $0524). $08F6 video_ms, $08F9–$08FF reboot stub + selectors.
-ENEMY_PTR_N	= 4			; must == ENEMY_NTYPES (nebula.asm asserts)
+ENEMY_PTR_N	= 6			; must == ENEMY_NTYPES (nebula.asm asserts)
 enemy_gx_lo	= $0524
 enemy_gx_hi	= enemy_gx_lo + ENEMY_PTR_N
 enemy_gy_lo	= enemy_gx_hi + ENEMY_PTR_N
@@ -201,7 +201,8 @@ TERM_PAPER_DNA	= $84			; DNA terminal paper: blue (NTSC byte, PAL-corrected at e
 TERM_PAPER_SHIP	= $44			; ship chart paper: dark red, ink is the same hue at lum $0c = pink
 TERM_PAPER_RIG	= $c4			; DNA rig scan paper: dark green (term_kind 2), ink same hue at lum $0c
 TERM_COLS	= 32			; narrow playfield = the 3D viewport width
-T_DESC_RULE	= 10			; list screens: rule row, description rows 11..15
+T_LIST_ROWS	= 7			; list screens: rows 3..9 incl. return; longer lists scroll
+T_DESC_RULE	= 3 + T_LIST_ROWS	; list screens: rule row, description rows 11..15
 TERM_ROWS	= 16			; 128 lines
 TERM_DL_LEN	= 13 + 3 + (TERM_ROWS - 1) + 3
 term_row	= stamp_rowbuf + STAMP_ROW_MAX	; one composed row, blitted to TERM_SCR under PORTB_MAIN
@@ -229,7 +230,16 @@ shop_owned	= bounty_acc_h + 1		; 16-bit mask, bit N = shop item N bought (bounty
 shop_owned_h	= shop_owned + 1
 ship_seen	= shop_owned_h + 1		; 16-bit mask, bit N-1 = map N visited (ship chart access)
 ship_seen_h	= ship_seen + 1
-term_kind	= ship_seen_h + 1		; 0 DNA terminal, 1 ship chart (set by term_poll)
+bounty_done	= ship_seen_h + 1		; 16-bit mask, bit N = bounty N closed: every target on its map is scanned
+bounty_done_h	= bounty_done + 1
+scan_n		= bounty_done_h + 1		; targets scanned so far, all maps (clamped at 255): puts contracts on offer (bty_scans)
+BM_ACC		= 0				; t_bitpos: byte offsets of the 16-bit masks from bounty_acc
+BM_OWNED	= shop_owned - bounty_acc
+BM_DONE		= bounty_done - bounty_acc
+term_top	= scan_n + 1			; list screens: list row shown on the first screen row
+term_tmp3	= term_top + 1			; t_bitpos scratch
+rig_last	= term_tmp3 + 1			; 1 = the body being scanned is the last unscanned target on this map
+term_kind	= rig_last + 1			; 0 DNA terminal, 1 ship chart (set by term_poll)
 sh_tmp		= term_kind + 1			; ship.asm scratch (node index / cursor probe)
 ; DNA rig scan (rig.asm, term_kind 2 / term_scr 4). Initialised in term_init (rig_*) and
 ; init_enemies (en_scan).
@@ -598,11 +608,13 @@ ENEMY_DETECT	= 32		; Chebyshev XZ wake distance
 ENEMY_STEP_MS	= 200		; approach cell cadence (dt acc + remainder)
 ENEMY_STEP_JIT	= $7f		; approach entry step phase mask, < ENEMY_STEP_MS
 GRUNT_BACKOFF	= 8		; Chebyshev ≤ this → weight dodge away from player
-DOOM_STEP_MS	= 300		; Human / Imp / Pinky / Baron cell cadence
+DOOM_STEP_MS	= 300		; every type's cell cadence
 DOOM_ATK_MS	= 256		; reattack after a claw or fireball
 GRUNT_ATK_MS	= DOOM_ATK_MS	; human post-shot pause. Sight delay is the 0–1023 roll in ai_human
-IMP_ATK_MS	= 2500		; imp post-attack pause; sight and pain leave the timer at 0. ~4 s between throws with the clip tail
+SCORPION_ATK_MS	= 2500		; scorpion post-attack pause; sight and pain leave the timer at 0. ~4 s between throws with the clip tail
 DEMON_MELEE_R	= 4		; claw Chebyshev
+MOTH_ATK_MS	= 3000		; moth post-attack pause (+ 0-511): slower to reattack than the scorpion
+MOTH_HOLD_R	= 12		; moth: Chebyshev <= this with a clear shot = stop closing, sidestep, throw
 SHOT_Z_MAX	= 32			; view-Z high max range
 SHOT_MID_H	= 3			; mid-body Y above feet (≈ ENEMY_CULL_H/2)
 PISTOL_DMG_MAX	= 16			; (rnd >> 4) + 1
@@ -748,7 +760,7 @@ RKT_OWN_PL		= 0
 RKT_OWN_EN		= 1
 RKT_F_PEND		= 2			; waiting on fx_on
 RKT_F_FIREBALL		= 4			; fireball: clear on impact, no splash
-RKT_F_BARON		= 8			; baron fireball (base 30, else 10)
+RKT_F_TURNKEY		= 8			; turnkey fireball (base 30, else 10)
 RKT_TICK_MS		= 32
 RKT_SPEED		= 30			; enemy horizontal, before aim
 RKT_SPEED_PL		= 64			; player horizontal

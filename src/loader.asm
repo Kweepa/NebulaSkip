@@ -12,16 +12,20 @@ level_dos_name
 	!byte 0
 
 en_name_lo
-	!byte <en_n0, <en_n1, <en_n2, <en_n3
+	!byte <en_n0, <en_n1, <en_n2, <en_n3, <en_n4, <en_n5
 en_name_hi
-	!byte >en_n0, >en_n1, >en_n2, >en_n3
+	!byte >en_n0, >en_n1, >en_n2, >en_n3, >en_n4, >en_n5
 en_n0	!text "HUMAN"
 	!byte 0
-en_n1	!text "BARON"
+en_n1	!text "TURNKEY"
 	!byte 0
-en_n2	!text "PINKY"
+en_n2	!text "STRIDER"
 	!byte 0
-en_n3	!text "IMP"
+en_n3	!text "SCORPION"
+	!byte 0
+en_n4	!text "SKATE"
+	!byte 0
+en_n5	!text "MOTH"
 	!byte 0
 
 ; MAP<letter> from level_num (1..MAP_NLEVELS -> A..).

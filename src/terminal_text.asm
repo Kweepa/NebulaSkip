@@ -12,6 +12,8 @@ t_s_title2
 	!text "fugitive tracking terminal",0
 t_s_access
 	!text "Map access granted.",0
+t_s_more					; on the rules of a list with rows above / below
+	!text " more ",0
 t_s_return
 	!text "return",0
 t_s_shop
@@ -47,6 +49,8 @@ t_s_rupl
 	!text "uploading",0
 t_s_rpaid
 	!text "bounty paid // press fire",0
+t_s_rclosed
+	!text "contract closed // press fire",0
 ; Ship chart (ship.asm)
 t_s_ship
 	!text "nebula chart",0

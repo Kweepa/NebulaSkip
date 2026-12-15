@@ -7,7 +7,7 @@
 PAIN_MAX	= 4		; variants per type; pain_var_off uses ASL×2
 SV_MAX	= 8		; stand variants per type (0 = plain stand); sv_var_off uses ASL×3
 
-enemy_hp_init	!byte 20, 255, 60, 30
+enemy_hp_init	!byte 20, 255, 60, 30, 60, 30
 
 ; Two resident rows, copied from the loaded bank. Width 2; variants are slot*4.
 ; Zeros until patch_enemy_bank. meta_slot_type $ff = empty.

@@ -193,6 +193,8 @@ bty_diff	; offset into bty_diff_str
 	!byte 0,0,0,12
 bty_map
 	!byte 1,3,2,4
+bty_scans	; on offer once scan_n reaches this
+	!byte 0,0,0,6
 bty_diff_str
 	!text "low   "
 	!text "medium"

@@ -2,9 +2,12 @@
  * Orthographic stick pane. Front edits X/Y. Left edits Z/Y.
  * Selection matches the perspective view: click a vertex or a line, drag a box on empty space,
  * Shift adds. A press on an already-selected vertex drags the whole selection.
+ * Shift or Alt drag of one vertex keeps its bone at the stand frame 1 length (see #startBoneDrag).
+ * Ctrl drag of a vertex drags out a new vertex joined to it by a line.
  */
 
 import { distPointToSegment2d } from "./math3d.js";
+import { bonePivotFor, lockBoneLength, snapVertFor, swingBone } from "./model.js";
 
 export const STICK_GROUND_Y = 0.72;
 
@@ -125,6 +128,21 @@ export class StickOrtho {
     if (this.opts.showWire?.() === false) return;
     const selected = this.opts.getSelected?.() || [];
     const hit = this.#hitVert(p.x, p.y);
+    if (hit >= 0 && (e.shiftKey || e.altKey) && this.#startBoneDrag(e, p, hit, selected)) {
+      e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (hit >= 0 && (e.ctrlKey || e.metaKey) && this.opts.extrudeVerts) {
+      // On a selected vertex the whole selection is extruded, else just this one.
+      const indices = selected.includes(hit) ? selected.slice() : [hit];
+      if (!selected.includes(hit)) this.opts.onSelect?.([hit]);
+      const verts = this.#verts();
+      this.drag = { kind: "extrude", x: p.x, y: p.y, indices, start: indices.map((i) => ({ ...verts[i] })) };
+      this.canvas.setPointerCapture(e.pointerId);
+      this.draw();
+      return;
+    }
     if (hit >= 0) {
       if (e.shiftKey) {
         // Shift only adds, as in the perspective view; no drag so a stray Shift-click can't move anything.
@@ -158,6 +176,85 @@ export class StickOrtho {
     }
     this.drag = { kind: "box", start: p, end: p, additive: e.shiftKey };
     this.canvas.setPointerCapture(e.pointerId);
+  }
+
+  /**
+   * Length-locked drag of vertex vi about its bone's other end (stand frame 1 length).
+   * Shift: the view-plane coordinates follow the mouse and the depth coordinate makes up the
+   * length; a Shift click without moving still just adds to the selection.
+   * Alt: swing about the view axis through the other end. False when there is no reference bone.
+   */
+  #startBoneDrag(e, p, vi, selected) {
+    const verts = this.#verts();
+    const bone = bonePivotFor(this.#enemy(), verts, vi);
+    if (!bone) return false;
+    const shift = e.shiftKey;
+    if (!shift) this.opts.onSelect?.([vi]);
+    const horiz = this.opts.horiz === "z" ? "z" : "x";
+    const depth = horiz === "z" ? "x" : "z";
+    const v = verts[vi];
+    const piv = verts[bone.pivot];
+    this.drag = {
+      kind: "bone",
+      mode: shift ? "shift" : "swing",
+      x: p.x,
+      y: p.y,
+      index: vi,
+      pivot: bone.pivot,
+      len: bone.len,
+      orig: { x: v.x, y: v.y, z: v.z },
+      horiz,
+      depth,
+      side: v[depth] - piv[depth] < 0 ? -1 : 1,
+      selected: selected.slice(),
+      live: !shift,
+      undo: false,
+    };
+    return true;
+  }
+
+  #moveBone(p) {
+    const d = this.drag;
+    if (!d.live) {
+      if (Math.hypot(p.x - d.x, p.y - d.y) < 3) return;
+      d.live = true;
+      this.opts.onSelect?.(d.selected.includes(d.index) ? d.selected : [...d.selected, d.index]);
+    }
+    const enemy = this.#enemy();
+    const verts = this.#verts();
+    const v = verts?.[d.index];
+    const piv = verts?.[d.pivot];
+    if (!v || !piv) return;
+    const sign = this.#sign();
+    const axis = (k, s = 1) => ({ x: 0, y: 0, z: 0, [k]: s });
+    let next;
+    if (d.mode === "shift") {
+      const target = { ...d.orig };
+      target[d.horiz] += (sign * (p.x - d.x)) / this.px;
+      target.y += (d.y - p.y) / this.px;
+      next = lockBoneLength(piv, d.len, target, axis(d.depth), d.side);
+      const s = next[d.depth] - piv[d.depth];
+      if (s) d.side = s < 0 ? -1 : 1;
+    } else {
+      const ps = this.#toScreen(piv);
+      const a0 = Math.atan2(ps.y - d.y, d.x - ps.x);
+      const a1 = Math.atan2(ps.y - p.y, p.x - ps.x);
+      next = swingBone(piv, d.len, d.orig, axis(d.horiz, sign), axis("y"), axis(d.depth), a1 - a0);
+    }
+    const snap = snapVertFor(enemy);
+    const x = snap(next.x);
+    const y = snap(next.y);
+    const z = snap(next.z);
+    if (x === v.x && y === v.y && z === v.z) return;
+    if (!d.undo) {
+      this.opts.beginUndo?.();
+      d.undo = true;
+    }
+    v.x = x;
+    v.y = y;
+    v.z = z;
+    this.draw();
+    this.opts.onPose?.();
   }
 
   #hitLine(sx, sy) {
@@ -229,6 +326,21 @@ export class StickOrtho {
       this.draw();
       return;
     }
+    if (this.drag.kind === "bone") {
+      this.#moveBone(p);
+      return;
+    }
+    if (this.drag.kind === "extrude") {
+      const d = this.drag;
+      if (Math.hypot(p.x - d.x, p.y - d.y) < 3) return;
+      const made = this.opts.extrudeVerts(d.indices);
+      if (!made) {
+        this.drag = { kind: "select" };
+        return;
+      }
+      // extrudeVerts opened the undo step; the vertex drag below continues it.
+      this.drag = { kind: "vert", x: d.x, y: d.y, indices: made, start: d.start, undo: true };
+    }
     if (this.drag.kind !== "vert") return;
     if (!this.drag.undo) {
       this.opts.beginUndo?.();
@@ -255,8 +367,14 @@ export class StickOrtho {
 
   #onUp(e) {
     if (!this.drag) return;
-    const kind = this.drag.kind;
+    let kind = this.drag.kind;
     if (kind === "box") this.#finishBox();
+    if (kind === "extrude") kind = "select";
+    if (kind === "bone" && !this.drag.live) {
+      const d = this.drag;
+      this.opts.onSelect?.(d.selected.includes(d.index) ? d.selected : [...d.selected, d.index]);
+      kind = "select";
+    }
     if (this.drag.undo) this.opts.endUndo?.();
     this.drag = null;
     if (this.canvas.hasPointerCapture?.(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);

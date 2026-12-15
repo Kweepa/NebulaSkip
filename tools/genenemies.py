@@ -26,8 +26,8 @@ ENEMY_DIR = ROOT / "enemies"
 
 MESH_BATCH_VERTS = 16  # mesh.asm MESH_MAX_VERTS
 MESH_BATCH_EDGES = 32
-TYPES = ["Human", "Baron", "Pinky", "Imp"]
-DOS_NAME = ["human", "baron", "pinky", "imp"]
+TYPES = ["Human", "Turnkey", "Strider", "Scorpion", "Skate", "Moth"]
+DOS_NAME = ["human", "turnkey", "strider", "scorpion", "skate", "moth"]
 ENEMY_POSE_MAX = 7680
 ENEMY_DATA_BASE = 0x0701  # mem.asm asserts its ENEMY_DATA_BASE == $0701
 META_ROW = 50  # mem.asm META_ROW; prepended to every .pose
@@ -41,28 +41,32 @@ DEFAULT_ATTACK_FRAME = 1
 # Game byte (Doom health / 5). editor/nebula.json "hp" overrides this.
 DEFAULT_HP = {
     "Human": 4,
-    "Baron": 200,
-    "Pinky": 30,
-    "Imp": 12,
+    "Turnkey": 200,
+    "Strider": 30,
+    "Scorpion": 12,
+    "Skate": 30,
+    "Moth": 12,
 }
 
 # Resident only while the type's bank is loaded. Two slots, not N columns.
 RANGE = {
     "Human": 30,
-    "Baron": 12,
-    "Pinky": 4,
-    "Imp": 32,
+    "Turnkey": 12,
+    "Strider": 4,
+    "Scorpion": 32,
+    "Skate": 4,
+    "Moth": 32,
 }
 # Used when the enemy record has no painChance. Editor value wins.
 DEFAULT_PAIN_CHANCE = 0x80
-PAIN_CHANCE = {"Imp": 0xFF, "Pinky": 0xFF, "Baron": 0}
+PAIN_CHANCE = {"Scorpion": 0xFF, "Strider": 0xFF, "Turnkey": 0, "Skate": 0xFF, "Moth": 0xFF}
 ENEMY_CLASS = {}
 # Editor blockR wins. Footprint is (2R+1) cells square.
 DEFAULT_BLOCK_R = 1
 BLOCK_R_MAX = 3
 
 # Single roles: (clip_name, len_override|None). Attack: first matching clip name.
-# Imp and Baron share that one clip between claw and fireball.
+# Scorpion, Moth and Turnkey share that one clip between claw and fireball.
 ROLE_CLIPS = {
     "Human": {
         "stand": ("stand", None),
@@ -71,21 +75,35 @@ ROLE_CLIPS = {
         "walk": ("walk", None),
         "attack": ["missile"],
     },
-    "Baron": {
+    "Turnkey": {
         "stand": ("stand", None),
         "alert": ("stand", None),
         "run": ("walk", None),
         "walk": ("walk", None),
         "attack": ["attack"],
     },
-    "Pinky": {
+    "Strider": {
         "stand": ("stand", None),
         "alert": ("stand", None),
         "run": ("walk", None),
         "walk": ("walk", None),
         "attack": ["melee"],
     },
-    "Imp": {
+    "Scorpion": {
+        "stand": ("stand", None),
+        "alert": ("stand", None),
+        "run": ("walk", None),
+        "walk": ("walk", None),
+        "attack": ["attack"],
+    },
+    "Skate": {
+        "stand": ("stand", None),
+        "alert": ("stand", None),
+        "run": ("walk", None),
+        "walk": ("walk", None),
+        "attack": ["melee"],
+    },
+    "Moth": {
         "stand": ("stand", None),
         "alert": ("stand", None),
         "run": ("walk", None),

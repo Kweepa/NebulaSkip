@@ -45,7 +45,7 @@
 !zone a8qsave
 
 QSO_MAGIC	= $a5
-QSO_VER		= 8			; 8: map records, landing snapshot, 3 key bits per door
+QSO_VER		= 9			; 9: closed contracts and the scan count
 QSO_HDR		= 12
 QSO_BYTES	= QSAVE_N * 128
 OP_READ		= $52			; same values as the SIO commands qs_sector takes
@@ -824,7 +824,7 @@ qso_home	!byte 0			; 1 = RECALL
 qso_n		!byte 1, 0, 0, 0, QSO_LAND_N
 rec_mask	!byte 0, 0		; bit N = map N+1 has a record in bank 2
 rec_dirty	!byte 0, 0		; ... that the disk does not have yet
-QSO_LAND_N	= 9
+QSO_LAND_N	= 12
 qso_land	!fill QSO_LAND_N, 0	; qso_t_prog as it was on landing
 
 ; Field groups, each ended by $ff, in record order.
@@ -851,6 +851,9 @@ qso_t_prog				; QSO_LAND_N bytes
 	+qf shop_owned_h, 0
 	+qf ship_seen, 0
 	+qf ship_seen_h, 0
+	+qf bounty_done, 0
+	+qf bounty_done_h, 0
+	+qf scan_n, 0
 	+qf 0, $ff
 qso_t_land
 	+qf qso_land, 4

@@ -31,7 +31,7 @@ ENEMIES = ROOT / "enemies"
 MAPS = ROOT / "maps"
 STAMPS = ROOT / "build" / "stamps"
 
-DOS = ["human", "baron", "pinky", "imp"]
+DOS = ["human", "turnkey", "strider", "scorpion", "skate", "moth"]
 
 SOURCE_RE = re.compile(
     r'(?m)^[ \t]*!(?:source|src|binary|bin)\s+"([^"]+)"'
@@ -492,9 +492,11 @@ def steps(exe: str) -> list[Step]:
             )
             for asm, stem in (
                 ("ai_human.asm", "ai_human"),
-                ("ai_pinky.asm", "ai_pinky"),
-                ("ai_baron.asm", "ai_baron"),
-                ("ai_imp.asm", "ai_imp"),
+                ("ai_turnkey.asm", "ai_turnkey"),
+                ("ai_strider.asm", "ai_strider"),
+                ("ai_scorpion.asm", "ai_scorpion"),
+                ("ai_skate.asm", "ai_skate"),
+                ("ai_moth.asm", "ai_moth"),
             )
         ],
         Step(

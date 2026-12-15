@@ -2,7 +2,11 @@ import {
   aabbCenter,
   clipForFrame,
   clampVertFor,
+  bonePivotFor,
   enemyHasSprites,
+  lockBoneLength,
+  snapVertFor,
+  swingBone,
   clampEnemyBlockR,
   GAME_ENEMY_CULL_H,
   LAYOUT_ENEMY_SCALE,
@@ -251,9 +255,11 @@ export class AnimView {
     }));
   }
 
-  #startGizmoDrag(gizmoHit, prim, p) {
+  #startGizmoDrag(gizmoHit, prim, p, dup = false) {
     this.opts.beginUndo?.();
     this.drag = {
+      // Ctrl: the first move extrudes a copy of each dragged vertex (joined by a line) and drags the copies.
+      dup,
       kind: gizmoHit.kind,
       axis: gizmoHit.axis,
       plane: gizmoHit.plane,
@@ -348,6 +354,11 @@ export class AnimView {
       return;
     }
     if (e.button !== 0) return;
+    if (e.altKey && !this.#binding() && this.#startBoneDrag(e, p)) {
+      e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
     if (e.altKey) {
       e.preventDefault();
       this.drag = { kind: "orbit", last: p };
@@ -356,12 +367,20 @@ export class AnimView {
     }
 
     const binding = this.#binding();
+    if (!binding && e.shiftKey && this.#startBoneDrag(e, p)) {
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!binding && (e.ctrlKey || e.metaKey) && this.#startExtrude(p)) {
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
     if (!binding) {
       const prim = this.#selectionAnchor();
       if (prim) {
         const gizmoHit = hitTranslateGizmo(prim.v, this.#cam(), this.cssW, this.cssH, p.x, p.y);
         if (gizmoHit) {
-          this.#startGizmoDrag(gizmoHit, prim, p);
+          this.#startGizmoDrag(gizmoHit, prim, p, !!this.opts.extrudeVerts && (e.ctrlKey || e.metaKey));
           this.canvas.setPointerCapture(e.pointerId);
           return;
         }
@@ -465,6 +484,44 @@ export class AnimView {
       this.draw();
       return;
     }
+    if (this.drag.kind === "bone") {
+      this.#moveBone(p);
+      return;
+    }
+    if (this.drag.kind === "extrude") {
+      const d = this.drag;
+      if (Math.hypot(p.x - d.grab.x, p.y - d.grab.y) < 3) return;
+      const made = this.opts.extrudeVerts?.(d.indices);
+      if (!made) {
+        this.drag = { kind: "select" };
+        return;
+      }
+      // extrudeVerts opened the undo step; the drag below continues it.
+      if (made.length === 1) {
+        this.drag = { kind: "slide", index: made[0], lock: d.lock, orig: d.orig, undoStarted: true };
+      } else {
+        const n = { x: 0, y: 0, z: 0 };
+        n[d.lock] = 1;
+        this.drag = {
+          kind: "plane",
+          plane: d.lock === "x" ? "yz" : d.lock === "y" ? "xz" : "xy",
+          planeN: n,
+          grab: d.orig,
+          origs: made.map((i, k) => ({ i, ...d.origs[k] })),
+        };
+      }
+    }
+    if ((this.drag.kind === "axis" || this.drag.kind === "plane") && this.drag.dup) {
+      const d = this.drag;
+      if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < 3) return;
+      d.dup = false;
+      const made = this.opts.extrudeVerts?.(d.origs.map((o) => o.i));
+      if (!made) {
+        this.drag = { kind: "select", undoStarted: true };
+        return;
+      }
+      d.origs = d.origs.map((o, k) => ({ ...o, i: made[k] }));
+    }
     if (this.drag.kind === "axis") {
       const enemy = this.opts.getEnemy();
       const frame = this.opts.getFrame();
@@ -549,6 +606,117 @@ export class AnimView {
     }
   }
 
+  /**
+   * Ctrl press on a stick vertex: once the mouse moves, a new vertex joined to it by a line is
+   * dragged out (opts.extrudeVerts adds it to every frame). On a selected vertex the whole
+   * selection is extruded. A Ctrl click without moving just selects.
+   */
+  #startExtrude(p) {
+    if (!this.#hasStick() || !this.opts.extrudeVerts) return false;
+    const vi = this.#hitVert(p.x, p.y);
+    if (vi < 0) return false;
+    const selected = this.opts.getSelectedVerts?.() || [];
+    const indices = selected.includes(vi) ? [vi, ...selected.filter((i) => i !== vi)] : [vi];
+    if (!selected.includes(vi)) this.opts.onSelectVert?.(vi, false);
+    const verts = this.opts.getEnemy().frames[this.opts.getFrame()];
+    const v = verts[vi];
+    this.drag = {
+      kind: "extrude",
+      indices,
+      origs: indices.map((i) => ({ x: verts[i].x, y: verts[i].y, z: verts[i].z })),
+      grab: p,
+      lock: this.#lockAxis(),
+      orig: { x: v.x, y: v.y, z: v.z },
+    };
+    this.draw();
+    return true;
+  }
+
+  /**
+   * Shift or Alt press on a stick vertex: drag it keeping its bone at the stand frame 1 length.
+   * Shift slides in the usual plane and moves along the plane normal to make up the length (a
+   * Shift click without moving still adds to the selection). Alt swings it about the view axis
+   * through the bone's other end. False when there is no reference bone, so the press falls
+   * through (Alt then orbits as before).
+   */
+  #startBoneDrag(e, p) {
+    if (!this.#hasStick()) return false;
+    const vi = this.#hitVert(p.x, p.y);
+    if (vi < 0) return false;
+    const enemy = this.opts.getEnemy();
+    const verts = enemy.frames[this.opts.getFrame()];
+    const bone = bonePivotFor(enemy, verts, vi);
+    if (!bone) return false;
+    const shift = e.shiftKey;
+    if (!shift) this.opts.onSelectVert?.(vi, false);
+    const v = verts[vi];
+    const piv = verts[bone.pivot];
+    const lock = this.#lockAxis();
+    const n = { x: 0, y: 0, z: 0 };
+    n[lock] = 1;
+    this.drag = {
+      kind: "bone",
+      mode: shift ? "shift" : "swing",
+      index: vi,
+      pivot: bone.pivot,
+      len: bone.len,
+      orig: { x: v.x, y: v.y, z: v.z },
+      grab: p,
+      lock,
+      n,
+      side: v[lock] - piv[lock] < 0 ? -1 : 1,
+      live: !shift,
+      undoStarted: false,
+    };
+    this.draw();
+    return true;
+  }
+
+  #moveBone(p) {
+    const d = this.drag;
+    if (!d.live) {
+      if (Math.hypot(p.x - d.grab.x, p.y - d.grab.y) < 3) return;
+      d.live = true;
+      this.opts.onSelectVert?.(d.index, true);
+    }
+    const enemy = this.opts.getEnemy();
+    const verts = enemy.frames[this.opts.getFrame()];
+    const v = verts?.[d.index];
+    const piv = verts?.[d.pivot];
+    if (!v || !piv) return;
+    const cam = this.#cam();
+    let next;
+    if (d.mode === "shift") {
+      const ray = screenRay(p.x, p.y, cam, this.cssW, this.cssH);
+      const hit = intersectPlane(ray.origin, ray.dir, d.orig, d.n);
+      if (!hit) return;
+      next = lockBoneLength(piv, d.len, hit.point, d.n, d.side);
+      const s = next[d.lock] - piv[d.lock];
+      if (s) d.side = s < 0 ? -1 : 1;
+    } else {
+      const ps = projectPoint(piv, cam, this.cssW, this.cssH);
+      if (!ps.ok) return;
+      const a0 = Math.atan2(ps.sy - d.grab.y, d.grab.x - ps.sx);
+      const a1 = Math.atan2(ps.sy - p.y, p.x - ps.sx);
+      const { forward, right, up } = lookVectors(this.orbit.yaw, this.orbit.pitch);
+      next = swingBone(piv, d.len, d.orig, right, up, forward, a1 - a0);
+    }
+    const snap = snapVertFor(enemy);
+    const x = snap(next.x);
+    const y = snap(next.y);
+    const z = snap(next.z);
+    if (x === v.x && y === v.y && z === v.z) return;
+    if (!d.undoStarted) {
+      this.opts.beginUndo?.();
+      d.undoStarted = true;
+    }
+    v.x = x;
+    v.y = y;
+    v.z = z;
+    this.opts.onChange?.();
+    this.draw();
+  }
+
   #lockAxis() {
     const { forward } = lookVectors(this.orbit.yaw, this.orbit.pitch);
     const ax = Math.abs(forward.x);
@@ -607,6 +775,7 @@ export class AnimView {
     const orbitEnded =
       this.drag?.kind === "orbit" || this.drag?.kind === "zoom" || this.drag?.kind === "pan";
     if (this.drag?.kind === "box") this.#finishBox();
+    if (this.drag?.kind === "bone" && !this.drag.live) this.opts.onSelectVert?.(this.drag.index, true);
     if (this.drag?.kind === "axis" || this.drag?.kind === "plane" || this.drag?.undoStarted) {
       this.opts.endUndo?.();
     }
