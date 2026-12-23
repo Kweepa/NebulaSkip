@@ -32,6 +32,7 @@ import {
   itemMeshFor,
   itemMeshWorldSegs,
   itemSphereWorld,
+  enemyPlacementWorldSpheres,
   itemYawFor,
   layoutSearchTerms,
   objectMatchesLayoutSearch,
@@ -1925,6 +1926,7 @@ export class LayoutView {
         for (const [i, j] of tmpl.lines) {
           if (verts[i] && verts[j]) this.#line3(ctx, verts[i], verts[j], cam, w, h);
         }
+        for (const s of enemyPlacementWorldSpheres(tmpl, verts)) this.#sphere3(ctx, s, cam, w, h);
       }
       if (obj.kind === "spawn" && obj.showJump) this.#drawJumpArc(ctx, doc, obj, cam, w, h);
     } else if (obj.kind === "pickup") {
@@ -2027,6 +2029,7 @@ export class LayoutView {
             for (const [i, j] of tmpl.lines) {
               if (verts[i] && verts[j]) this.#line3(ctx, verts[i], verts[j], cam, w, h);
             }
+            for (const s of enemyPlacementWorldSpheres(tmpl, verts)) this.#sphere3(ctx, s, cam, w, h);
           }
         } else {
           for (const [i, j] of BOX_EDGES) {

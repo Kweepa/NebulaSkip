@@ -75,6 +75,10 @@ import {
   ITEM_SPHERE_R_MIN,
   ITEM_SPHERE_R_MAX,
   parseItemSpheres,
+  ENEMY_MAX_SPHERES,
+  ENEMY_SPHERE_R_MIN,
+  ENEMY_SPHERE_R_MAX,
+  parseEnemySpheres,
   itemMeshStats,
   itemPagePlan,
   perMapKeys,
@@ -176,6 +180,7 @@ import {
   mapFileRecords,
   enemyHasSprites,
   DOOM_SPRITE_PREFIX,
+  spritePrefixFor,
   SPRITE_MAX_VERTS,
   SPRITE_MAX_LINES,
 } from "./model.js";
@@ -208,14 +213,18 @@ import {
   readSpritesFile,
   writeSpritesFile,
   readProjectBytes,
+  writeProjectBytes,
+  listProjectFiles,
 } from "./io.js";
+import { parseFbx } from "./fbx.js";
 import { showBuildView } from "./buildView.js";
 import { parsePakBuffers } from "./pak.js";
-import { loadDoomSprites, spriteHit, spriteLetters } from "./wadSprites.js";
+import { loadDoomSprites, spriteHit, spriteLetters, spritePrefixes } from "./wadSprites.js";
 import { StickOrtho } from "./stickOrtho.js";
 import {
   loadEnemyMdls,
   mdlEditorVerts,
+  parseMdl,
   averageJointPositions,
   filterMdlClips,
   buildStickFramesFromMdl,
@@ -312,6 +321,12 @@ let animPlaying = false;
 let animPlayTimer = null;
 let animLoop = false;
 let sharewareModels = {};
+/** Every lump of the opened shareware paks (lowercased path -> ArrayBuffer), for the mesh picker. */
+let pakLumps = null;
+/** Parsed reference meshes by pak path; null marks one that failed to parse. */
+const meshCache = new Map();
+/** Stick joint whose mesh verts are being picked in the perspective view, or -1. */
+let bindJoint = -1;
 let sharewareMissing = [];
 let overlayOn = true;
 let refSpriteOn = true;
@@ -566,7 +581,8 @@ const animView = new AnimView(document.getElementById("view-canvas"), {
   getMeshOverlay: () => {
     if (!overlayOn) return null;
     const e = doc.enemies[enemyIndex];
-    if (!e || enemyHasSprites(e)) return null;
+    if (e && enemyHasSprites(e)) return refMeshOverlay(e);
+    if (!e) return null;
     const mdl = sharewareModels[e.name];
     if (!mdl) return null;
     const timeline = getTimeline(e);
@@ -590,17 +606,472 @@ const animView = new AnimView(document.getElementById("view-canvas"), {
     };
   },
   onSelectMeshVert: (i, additive) => {
-    if (pendingBind) stageMeshBind([i], additive);
+    if (bindJoint >= 0) bindJointVerts([i], additive);
+    else if (pendingBind) stageMeshBind([i], additive);
   },
   onSelectMeshVerts: (indices, additive) => {
-    if (pendingBind) stageMeshBind(indices, additive);
+    if (bindJoint >= 0) bindJointVerts(indices, additive);
+    else if (pendingBind) stageMeshBind(indices, additive);
   },
 });
+
+// ---- Reference source: a pak .mdl or a project FBX (ref/fbx/), picked per enemy ----
+
+/** FBX files under ref/fbx in the open project (refreshed on project open and after an import). */
+let fbxPaths = [];
+
+async function refreshFbxList() {
+  try {
+    fbxPaths = await listProjectFiles("ref/fbx", ".fbx");
+  } catch (err) {
+    console.warn(err);
+    fbxPaths = [];
+  }
+  for (const k of [...meshCache.keys()]) if (k.startsWith("ref/fbx/")) meshCache.delete(k);
+}
+
+function meshPaths() {
+  if (!pakLumps) return [];
+  return [...pakLumps.keys()].filter((k) => k.endsWith(".mdl")).sort();
+}
+
+/**
+ * Common shape of a reference: count of pickable points, edges between them, named anims, and
+ * pose(anim, u, scale) -> { verts, name } with u in 0..1 across the anim (editor quarter units).
+ */
+function mdlSource(mdl) {
+  return {
+    kind: "mdl",
+    count: mdl.numVerts,
+    edges: mdl.edges,
+    anims: mdl.clips.map((c) => ({ name: c.name, frames: c.frames.length })),
+    pose(anim, u, scale) {
+      const c = anim ? mdl.clips.find((x) => x.name === anim) : null;
+      if (!c?.frames.length) return { verts: mdlEditorVerts(mdl, 0, scale), name: mdl.frames[0]?.name || "frame 0" };
+      const fr = c.frames[Math.min(c.frames.length - 1, Math.floor(u * c.frames.length))];
+      return { verts: mdlEditorVerts(mdl, fr.index, scale), name: fr.name };
+    },
+  };
+}
+
+/** FBX bones as the pickable points; lifted so the lowest bone of the rest pose is on the floor. */
+function fbxSource(fbx) {
+  const rest = fbx.sample(null, 0);
+  const floor = rest.length ? Math.min(...rest.map((p) => p.y)) : 0;
+  const lift = Number.isFinite(floor) ? -floor : 0;
+  const edges = [];
+  fbx.bones.forEach((b, i) => {
+    if (b.parent >= 0) edges.push([b.parent, i]);
+  });
+  return {
+    kind: "fbx",
+    count: fbx.bones.length,
+    edges,
+    boneNames: fbx.bones.map((b) => b.name),
+    anims: fbx.takes.map((t) => ({ name: t.name, frames: Math.max(1, Math.round((t.t1 - t.t0) * t.fps) + 1) })),
+    pose(anim, u, scale) {
+      const t = anim ? fbx.takes.find((x) => x.name === anim) : null;
+      const time = t ? t.t0 + u * (t.t1 - t.t0) : 0;
+      const verts = fbx.sample(t, time).map((p) => ({ x: p.x * scale, y: (p.y + lift) * scale, z: p.z * scale }));
+      return { verts, name: t ? `${t.name} ${Math.round((time - t.t0) * t.fps)}` : "rest pose" };
+    },
+  };
+}
+
+function loadFbxRef(path) {
+  meshCache.set(path, "loading");
+  readProjectBytes(path)
+    .then((buf) => {
+      if (!buf) throw new Error("not found (is the NebulaSkip folder open?)");
+      return parseFbx(buf);
+    })
+    .then((fbx) => {
+      meshCache.set(path, fbxSource(fbx));
+      refreshPanels();
+      animView.draw();
+    })
+    .catch((err) => {
+      meshCache.set(path, null);
+      setStatus(`${path}: ${err.message || err}`, true);
+      refreshPanels();
+    });
+}
+
+/** The enemy's reference source, or null (none picked, not loaded yet, or failed). FBX loads async. */
+function refSourceFor(e) {
+  const path = e?.meshRef;
+  if (!path) return null;
+  if (meshCache.has(path)) {
+    const src = meshCache.get(path);
+    return src && src !== "loading" ? src : null;
+  }
+  if (path.toLowerCase().endsWith(".fbx")) {
+    loadFbxRef(path);
+    return null;
+  }
+  if (!pakLumps) return null;
+  const buf = pakLumps.get(path);
+  let src = null;
+  if (buf) {
+    try {
+      src = mdlSource(parseMdl(buf));
+    } catch (err) {
+      console.warn(`Failed to parse ${path}:`, err);
+    }
+  }
+  meshCache.set(path, src);
+  return src;
+}
+
+function meshScaleFor(e) {
+  return clampMdlScale(e?.meshScale ?? DEFAULT_MDL_SCALE);
+}
+
+/** Reference pose for stick frame fi: the clip's mesh anim spread over the clip, else the rest pose. */
+function meshVertsForFrame(e, fi) {
+  const src = refSourceFor(e);
+  if (!src) return null;
+  const stick = clipForFrame(e.clips, fi);
+  const u = stick ? (fi - (stick.start | 0)) / Math.max(1, stick.len | 0) : 0;
+  return { ...src.pose(stick?.meshAnim || null, u, meshScaleFor(e)), src };
+}
+
+function refMeshOverlay(e) {
+  const hit = meshVertsForFrame(e, animView.opts.getFrame());
+  if (!hit) return null;
+  const rig = e.mdlRig || emptyMdlRig();
+  return {
+    verts: hit.verts,
+    edges: hit.src.edges,
+    binding: false,
+    bindJoint,
+    meshSel: bindJoint >= 0 ? rig.jointVerts[bindJoint] || [] : [],
+    jointVerts: rig.jointVerts,
+    ghost: averageJointPositions(hit.verts, rig.jointVerts),
+    lines: e.lines,
+    frameName: hit.name,
+  };
+}
+
+/** Bind mode: the picked reference points (mesh verts or FBX bones) become joint bindJoint's set (Shift adds). */
+function bindJointVerts(indices, additive) {
+  const e = activeEnemy();
+  const src = refSourceFor(e);
+  if (bindJoint < 0 || !e || !src) return;
+  const rig = ensureEnemyRig(e);
+  pushUndo();
+  const set = new Set(additive ? rig.jointVerts[bindJoint] || [] : []);
+  for (const i of indices) {
+    const n = i | 0;
+    if (n >= 0 && n < src.count) set.add(n);
+  }
+  rig.jointVerts[bindJoint] = [...set].sort((a, b) => a - b);
+  markDirty();
+  persistMdlRigBackup();
+  refreshPanels();
+  animView.draw();
+}
+
+function setBindJoint(j) {
+  bindJoint = j;
+  if (j >= 0) setOverlayOn(true);
+  updateAnimHint();
+  refreshPanels();
+  animView.draw();
+}
+
+/**
+ * Snap: each bound stick vert moves to the centre of its reference points in the frame's
+ * reference pose (grid-rounded). Unbound verts stay. `all` = every frame of the current clip.
+ */
+function snapFramesToMesh(e, all) {
+  const fi0 = animView.opts.getFrame();
+  const stick = clipForFrame(e.clips, fi0);
+  const list = all && stick ? Array.from({ length: stick.len | 0 }, (_, k) => (stick.start | 0) + k) : [fi0];
+  const joints = e.mdlRig?.jointVerts || [];
+  if (!refSourceFor(e)) {
+    setStatus("Pick a reference mesh or FBX first", true);
+    return;
+  }
+  if (!joints.some((l) => l?.length)) {
+    setStatus("Bind some joints to the reference first", true);
+    return;
+  }
+  pushUndo();
+  const snap = snapVertFor(e);
+  let moved = 0;
+  for (const fi of list) {
+    const fr = e.frames[fi];
+    const hit = meshVertsForFrame(e, fi);
+    if (!fr || !hit) continue;
+    averageJointPositions(hit.verts, joints).forEach((p, i) => {
+      if (!p || !fr[i]) return;
+      const x = snap(p.x);
+      const y = snap(p.y);
+      const z = snap(p.z);
+      if (x === fr[i].x && y === fr[i].y && z === fr[i].z) return;
+      fr[i].x = x;
+      fr[i].y = y;
+      fr[i].z = z;
+      moved++;
+    });
+  }
+  markDirty();
+  refreshAll();
+  setStatus(`Snapped ${moved} vert${moved === 1 ? "" : "s"} to the reference in ${list.length} frame${list.length === 1 ? "" : "s"}`);
+}
+
+/** Scale that makes the reference rest pose as tall as stand frame 1. null when either is missing. */
+function fitRefScale(e, src) {
+  const ref = standRefFrame(e);
+  if (!ref || !src) return null;
+  const standH = Math.max(...ref.map((v) => v.y));
+  const ys = src.pose(null, 0, 1).verts.map((v) => v.y);
+  const h = Math.max(...ys) - Math.min(0, Math.min(...ys));
+  return standH > 0 && h > 0 ? clampMdlScale(standH / h) : null;
+}
+
+/** Changing the reference: bindings are point numbers of the old one, so offer to clear them. */
+function setEnemyRef(e, path, src) {
+  const had = (e.mdlRig?.jointVerts || []).some((l) => l?.length);
+  if (had && (e.meshRef || "") !== (path || "") &&
+      !confirm("Joint bindings are point numbers of the old reference. Clear them?")) {
+    return false;
+  }
+  pushUndo();
+  if (path) e.meshRef = path;
+  else delete e.meshRef;
+  if (had) ensureEnemyRig(e).jointVerts = e.mdlRig.jointVerts.map(() => []);
+  const fit = src ? fitRefScale(e, src) : null;
+  if (fit) e.meshScale = fit;
+  bindJoint = -1;
+  markDirty();
+  persistMdlRigBackup();
+  refreshAll();
+  return true;
+}
+
+/** Import FBX: copy the picked file into ref/fbx/, make it this enemy's reference, fit its height. */
+async function importFbxRef(e) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".fbx";
+  const file = await new Promise((resolve) => {
+    input.addEventListener("change", () => resolve(input.files?.[0] || null), { once: true });
+    input.click();
+  });
+  if (!file) return;
+  try {
+    const buf = await file.arrayBuffer();
+    const fbx = await parseFbx(buf);
+    if (!fbx.bones.length) throw new Error("no bones in this FBX");
+    const name = file.name.replace(/[^A-Za-z0-9._@-]+/g, "_");
+    const path = `ref/fbx/${name}`;
+    if (fbxPaths.includes(path) && !confirm(`${path} exists. Replace it?`)) return;
+    if (!(await writeProjectBytes(path, buf))) throw new Error("open the NebulaSkip folder first");
+    await refreshFbxList();
+    const src = fbxSource(fbx);
+    meshCache.set(path, src);
+    if (setEnemyRef(e, path, src)) {
+      setStatus(`Imported ${path}: ${fbx.bones.length} bones, ${fbx.takes.length} take${fbx.takes.length === 1 ? "" : "s"}`);
+    }
+  } catch (err) {
+    setStatus(`FBX import: ${err.message || err}`, true);
+  }
+}
+
+/** References panel: sprite set, mesh or FBX, its anim for the clip, joint binds, snap. */
+function renderEnemyRefs(root, e) {
+  const wrap = document.createElement("section");
+  wrap.className = "doom-source";
+  const h = document.createElement("h2");
+  h.textContent = "References";
+  wrap.appendChild(h);
+
+  const spriteSel = document.createElement("select");
+  spriteSel.title = "Doom sprite set drawn behind the ortho panes";
+  const def = DOOM_SPRITE_PREFIX[e.name] || "";
+  const prefixes = spritePrefixes(doomSprites);
+  const optDef = document.createElement("option");
+  optDef.value = "";
+  optDef.textContent = def ? `Default (${def})` : "None";
+  spriteSel.appendChild(optDef);
+  for (const p of prefixes) {
+    const o = document.createElement("option");
+    o.value = p;
+    o.textContent = p;
+    spriteSel.appendChild(o);
+  }
+  if (e.spriteRef && !prefixes.includes(e.spriteRef)) {
+    const o = document.createElement("option");
+    o.value = e.spriteRef;
+    o.textContent = `${e.spriteRef} (not in WAD)`;
+    spriteSel.appendChild(o);
+  }
+  spriteSel.value = e.spriteRef || "";
+  spriteSel.addEventListener("change", () => {
+    pushUndo();
+    if (spriteSel.value) e.spriteRef = spriteSel.value;
+    else delete e.spriteRef;
+    markDirty();
+    refreshAll();
+  });
+  wrap.appendChild(field("Sprite", spriteSel));
+
+  const meshSel = document.createElement("select");
+  meshSel.title = "Quake mesh (from the shareware paks) or FBX skeleton (ref/fbx) drawn in the perspective view; joints bind to its points";
+  const addOpt = (parent, value, text) => {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = text;
+    parent.appendChild(o);
+  };
+  addOpt(meshSel, "", "None");
+  const paths = meshPaths();
+  const groups = [
+    ["FBX (ref/fbx)", fbxPaths, (p) => p.slice("ref/fbx/".length)],
+    [pakLumps ? "Shareware paks" : "Shareware paks (not open)", paths, (p) => p.replace(/^progs\//, "")],
+  ];
+  for (const [label, list, short] of groups) {
+    if (!list.length) continue;
+    const g = document.createElement("optgroup");
+    g.label = label;
+    for (const p of list) addOpt(g, p, short(p));
+    meshSel.appendChild(g);
+  }
+  if (e.meshRef && !paths.includes(e.meshRef) && !fbxPaths.includes(e.meshRef)) {
+    addOpt(meshSel, e.meshRef, `${e.meshRef} (not found)`);
+  }
+  meshSel.value = e.meshRef || "";
+  meshSel.addEventListener("change", () => {
+    const path = meshSel.value;
+    // An FBX not loaded yet has no source here; Fit sets its scale once it shows.
+    const src = path ? refSourceFor({ meshRef: path }) : null;
+    if (!setEnemyRef(e, path, src)) meshSel.value = e.meshRef || "";
+  });
+  wrap.appendChild(field("Reference", meshSel));
+
+  const imp = document.createElement("button");
+  imp.type = "button";
+  imp.textContent = "Import FBX…";
+  imp.title =
+    "Copy an FBX (binary, with a skeleton and takes) into ref/fbx/ and use it as this enemy's reference. " +
+    "Its bones are the points you bind to; its takes are the anims. The scale is fitted to stand frame 1.";
+  imp.addEventListener("click", () => importFbxRef(e));
+
+  const scale = document.createElement("input");
+  scale.type = "number";
+  scale.step = "any";
+  scale.min = "0.001";
+  scale.max = "50";
+  scale.value = String(meshScaleFor(e));
+  scale.title = "Reference units to stick quarter units (0.175 suits Quake meshes)";
+  scale.addEventListener("change", () => {
+    pushUndo();
+    e.meshScale = clampMdlScale(scale.value);
+    markDirty();
+    refreshAll();
+  });
+  const src = refSourceFor(e);
+  const fitBtn = document.createElement("button");
+  fitBtn.type = "button";
+  fitBtn.textContent = "Fit";
+  fitBtn.title = "Scale the reference so its rest pose is as tall as stand frame 1";
+  fitBtn.disabled = !src || !standRefFrame(e);
+  fitBtn.addEventListener("click", () => {
+    const fit = fitRefScale(e, src);
+    if (!fit) return;
+    pushUndo();
+    e.meshScale = fit;
+    markDirty();
+    refreshAll();
+  });
+  const scaleRow = document.createElement("div");
+  scaleRow.className = "btn-row";
+  scaleRow.append(field("Scale", scale), fitBtn, imp);
+  wrap.appendChild(scaleRow);
+
+  if (e.meshRef && !src) {
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = meshCache.get(e.meshRef) === "loading"
+      ? `Loading ${e.meshRef}…`
+      : e.meshRef.toLowerCase().endsWith(".fbx")
+        ? `${e.meshRef} could not be read`
+        : "Open the shareware folder to load this mesh";
+    wrap.appendChild(note);
+  }
+
+  const stick = clipForFrame(e.clips, animView.opts.getFrame());
+  if (src && stick) {
+    const animSel = document.createElement("select");
+    animSel.title = `Reference animation spread over the ${stick.len} frames of "${stick.name}"`;
+    addOpt(animSel, "", src.kind === "fbx" ? "None (rest pose)" : "None (mesh frame 0)");
+    for (const a of src.anims) addOpt(animSel, a.name, `${a.name} · ${a.frames}`);
+    animSel.value = stick.meshAnim && src.anims.some((a) => a.name === stick.meshAnim) ? stick.meshAnim : "";
+    animSel.addEventListener("change", () => {
+      pushUndo();
+      if (animSel.value) stick.meshAnim = animSel.value;
+      else delete stick.meshAnim;
+      markDirty();
+      refreshAll();
+    });
+    wrap.appendChild(field(`${src.kind === "fbx" ? "Take" : "Mesh anim"} (${stick.name})`, animSel));
+  }
+
+  if (src) {
+    const rig = ensureEnemyRig(e);
+    const what = src.kind === "fbx" ? "bones" : "mesh verts";
+    const list = document.createElement("ul");
+    list.className = "joint-list";
+    const n = stickCount(e);
+    for (let i = 0; i < n; i++) {
+      const li = document.createElement("li");
+      li.className = "joint-row" + (bindJoint === i ? " active" : "");
+      const label = document.createElement("span");
+      label.className = "joint-name";
+      const bound = rig.jointVerts[i] || [];
+      label.classList.toggle("unbound", !bound.length);
+      const names = src.boneNames ? bound.map((k) => src.boneNames[k]).filter(Boolean) : [];
+      label.textContent = !bound.length
+        ? `Vertex ${i}`
+        : names.length && names.length <= 2
+          ? `Vertex ${i} · ${names.map((s) => s.replace(/^.*:/, "")).join(", ")}`
+          : `Vertex ${i} · ${bound.length}`;
+      if (names.length) label.title = names.join(", ");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = bindJoint === i ? "Done" : "Bind";
+      btn.title = `Pick ${what} in the perspective view (click or box, Shift adds). Esc or Done stops.`;
+      if (bindJoint === i) btn.className = "active";
+      btn.addEventListener("click", () => setBindJoint(bindJoint === i ? -1 : i));
+      li.append(label, btn);
+      list.appendChild(li);
+    }
+    wrap.appendChild(list);
+
+    const row = document.createElement("div");
+    row.className = "btn-row";
+    const snapF = document.createElement("button");
+    snapF.type = "button";
+    snapF.textContent = "Snap frame";
+    snapF.title = `Move each bound vertex in this frame to the centre of its ${what}, rounded to the grid. Unbound verts stay.`;
+    snapF.addEventListener("click", () => snapFramesToMesh(e, false));
+    const snapC = document.createElement("button");
+    snapC.type = "button";
+    snapC.textContent = "Snap clip";
+    snapC.title = "Snap frame, for every frame of this clip (each against its own point in the reference anim).";
+    snapC.addEventListener("click", () => snapFramesToMesh(e, true));
+    row.append(snapF, snapC);
+    wrap.appendChild(row);
+  }
+  root.appendChild(wrap);
+}
 
 function orthoSprite(rot) {
   const e = activeEnemy();
   if (!enemyHasSprites(e)) return null;
-  const prefix = DOOM_SPRITE_PREFIX[e.name];
+  const prefix = spritePrefixFor(e);
   const clip = clipForFrame(e.clips, frameIndex);
   const letter = clip?.sprites?.[frameIndex - clip.start];
   if (!prefix || !letter) return null;
@@ -3043,6 +3514,7 @@ function renderEnemyList() {
       selectedVerts = [];
       selectedLines = [];
       pendingBind = null;
+      bindJoint = -1;
       clampFrameIndex(activeEnemy());
       const timeline = getTimeline(activeEnemy());
       if (prevClip) {
@@ -5299,9 +5771,8 @@ function renderInspector() {
     const vi = selectedVerts[0];
     const v = e.frames[stickFrame][vi];
     const clamp = clampVertFor(e);
-    const fine = enemyHasSprites(e);
-    const lim = fine ? VERT_MAX / 4 : vertLimitFor(e);
-    const lo = fine ? VERT_MIN / 4 : -lim;
+    const lim = vertLimitFor(e);
+    const lo = VERT_MIN / 4;
     const setC = (k, val) => {
       pushUndo();
       v[k] = clamp(val);
@@ -5309,9 +5780,9 @@ function renderInspector() {
       refreshAll();
     };
     const xyz = vec3Field(`Vertex ${vi}`, [
-      { axis: "x", value: v.x, onChange: (n) => setC("x", n), min: lo, max: lim, step: enemyHasSprites(e) ? 0.25 : undefined },
-      { axis: "y", value: v.y, onChange: (n) => setC("y", n), min: lo, max: lim, step: enemyHasSprites(e) ? 0.25 : undefined },
-      { axis: "z", value: v.z, onChange: (n) => setC("z", n), min: lo, max: lim, step: enemyHasSprites(e) ? 0.25 : undefined },
+      { axis: "x", value: v.x, onChange: (n) => setC("x", n), min: lo, max: lim, step: 0.25 },
+      { axis: "y", value: v.y, onChange: (n) => setC("y", n), min: lo, max: lim, step: 0.25 },
+      { axis: "z", value: v.z, onChange: (n) => setC("z", n), min: lo, max: lim, step: 0.25 },
     ]);
     xyz.classList.add("vert-xyz");
     root.appendChild(xyz);
@@ -5330,7 +5801,66 @@ function renderInspector() {
     root.appendChild(wbtn);
   }
 
-  if (!enemyHasSprites(e)) renderDoomSource(root, e);
+  if (hasStick) buildEnemySpheres(root, e, nvShow);
+
+  if (enemyHasSprites(e)) renderEnemyRefs(root, e);
+  else renderDoomSource(root, e);
+}
+
+/**
+ * Anim tab: up to ENEMY_MAX_SPHERES screen circles per enemy type, each centred on a vertex so
+ * it follows every frame. Drawn by enemy_spheres (src/item_xf.asm).
+ */
+function buildEnemySpheres(root, e, nv) {
+  const list = e.spheres || [];
+  const h = document.createElement("h3");
+  h.textContent = "Spheres";
+  root.appendChild(h);
+  const edit = (fn) => {
+    pushUndo();
+    const next = (e.spheres || []).map((s) => ({ ...s }));
+    fn(next);
+    const clean = parseEnemySpheres(next, nv);
+    if (clean.length) e.spheres = clean;
+    else delete e.spheres;
+    markDirty();
+    refreshAll();
+  };
+  list.forEach((s, i) => {
+    const sel = document.createElement("select");
+    for (let vi = 0; vi < nv; vi++) {
+      const opt = document.createElement("option");
+      opt.value = String(vi);
+      opt.textContent = `v${vi}`;
+      sel.appendChild(opt);
+    }
+    sel.value = String(s.vert);
+    sel.addEventListener("change", () => edit((a) => (a[i].vert = Number(sel.value))));
+    root.appendChild(field(`Vertex ${i + 1}`, sel));
+    root.appendChild(
+      field(`Radius ${i + 1}`, numInput(s.r, (v) => edit((a) => (a[i].r = v)), ENEMY_SPHERE_R_MIN, ENEMY_SPHERE_R_MAX, 0.25))
+    );
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "danger";
+    rm.textContent = `Remove sphere ${i + 1}`;
+    rm.addEventListener("click", () => edit((a) => a.splice(i, 1)));
+    root.appendChild(rm);
+  });
+  const add = document.createElement("button");
+  add.type = "button";
+  add.textContent = "Add Sphere";
+  add.disabled = list.length >= ENEMY_MAX_SPHERES || nv <= 0;
+  add.title = `Up to ${ENEMY_MAX_SPHERES}; follows the selected vertex across every frame`;
+  add.addEventListener("click", () =>
+    edit((a) => a.push({ vert: selectedVerts.length ? selectedVerts[0] : 0, r: 2 }))
+  );
+  root.appendChild(add);
+  const hint = document.createElement("p");
+  hint.className = "muted";
+  hint.textContent =
+    "Drawn as a circle facing the camera centred on its vertex across all frames. Radius is in anim units, 0.25 steps; drag the circle edge in the 3D view to resize.";
+  root.appendChild(hint);
 }
 
 function poseVertCount(e) {
@@ -5344,7 +5874,7 @@ function poseVertCount(e) {
 }
 
 function spriteChoices(e) {
-  const prefix = DOOM_SPRITE_PREFIX[e?.name];
+  const prefix = spritePrefixFor(e);
   const fromWad = spriteLetters(doomSprites, prefix);
   if (fromWad.length) return fromWad;
   const set = [];
@@ -5591,6 +6121,9 @@ function stickCount(e) {
 
 function animHintText() {
   const e = activeEnemy();
+  if (enemyHasSprites(e) && bindJoint >= 0) {
+    return `Binding vertex ${bindJoint}: click or box-select mesh verts · Shift add · Esc / Done stops · F focus · RMB orbit`;
+  }
   if (enemyHasSprites(e)) {
     const wire = stickWireOn ? "Space hide wireframe" : "Space show wireframe";
     return `Left/front drag the on-screen axes · Ctrl+drag a vert or the axes extrudes new verts + lines · Shift/Alt+drag vert keeps stand bone length (Shift slides, Alt swings) · ${wire} · perspective orbits · V add vert · L add line · M merge to centre · Del delete · Ctrl+C/V selection · Add/Remove frames · [ ] frames`;
@@ -5762,7 +6295,7 @@ function mergeCustomVerts(e) {
   const keep = Math.min(...sel);
   const drop = new Set(sel.filter((i) => i !== keep));
   const snap = snapVertFor(e);
-  const step = enemyHasSprites(e) ? 1 / 4 : 1;
+  const step = 1 / 4;
   for (const fr of e.frames) {
     const pts = sel.map((i) => fr[i]).filter(Boolean);
     if (!pts.length || !fr[keep]) continue;
@@ -5792,6 +6325,11 @@ function mergeCustomVerts(e) {
   e.lines = lines;
   e.verts = nv - drop.size;
   e.weaponVert = remap(e.weaponVert ?? WEAPON_VERT);
+  if (e.spheres?.length) {
+    const next = parseEnemySpheres(e.spheres.map((s) => ({ vert: remap(s.vert), r: s.r })), e.verts);
+    if (next.length) e.spheres = next;
+    else delete e.spheres;
+  }
   selectedVerts = [newIdx[keep]];
   selectedLines = [];
   markDirty();
@@ -5824,6 +6362,14 @@ function deleteCustomVerts(e) {
   e.verts = n;
   const mappedWeapon = map[e.weaponVert ?? WEAPON_VERT];
   e.weaponVert = mappedWeapon == null || mappedWeapon < 0 ? 0 : mappedWeapon;
+  if (e.spheres?.length) {
+    const next = parseEnemySpheres(
+      e.spheres.map((s) => ({ vert: map[s.vert], r: s.r })).filter((s) => s.vert != null && s.vert >= 0),
+      e.verts
+    );
+    if (next.length) e.spheres = next;
+    else delete e.spheres;
+  }
   selectedVerts = [];
   selectedLines = [];
   markDirty();
@@ -5878,12 +6424,16 @@ async function loadSharewareFromHandle(handle) {
     const buffers = await loadSharewarePakBuffers(handle);
     if (!buffers.length) {
       sharewareModels = {};
+      pakLumps = null;
+      meshCache.clear();
       sharewareMissing = ENEMY_TYPES.map((t) => t.name);
       setStatus("No pak0.pak / pak1.pak in that folder", true);
       refreshPanels();
       return;
     }
     const lumps = parsePakBuffers(buffers);
+    pakLumps = lumps;
+    meshCache.clear();
     const { models, missing } = loadEnemyMdls(lumps);
     sharewareModels = models;
     sharewareMissing = missing;
@@ -5892,6 +6442,8 @@ async function loadSharewareFromHandle(handle) {
     setStatus(`Loaded ${n} enemy model${n === 1 ? "" : "s"} from ${sharewareFolderName()}${miss}`);
   } catch (err) {
     sharewareModels = {};
+    pakLumps = null;
+    meshCache.clear();
     sharewareMissing = ENEMY_TYPES.map((t) => t.name);
     setStatus(String(err.message || err), true);
   }
@@ -5921,6 +6473,7 @@ async function loadProjectSprites() {
   } catch (err) {
     console.warn(err);
   }
+  await refreshFbxList();
 }
 
 async function openSharewareFolder() {
@@ -6165,6 +6718,12 @@ function tickAnimPlay() {
 
 function setOverlayOn(on) {
   overlayOn = !!on;
+  document.getElementById("btn-mesh-overlay")?.classList.toggle("active", overlayOn);
+  if (!overlayOn && bindJoint >= 0) {
+    bindJoint = -1;
+    updateAnimHint();
+    refreshPanels();
+  }
   if (editorMode === "anim") animView.draw();
   markUi();
 }
@@ -6285,6 +6844,9 @@ document.getElementById("btn-mode-cutscene")?.addEventListener("click", () => {
 });
 document.getElementById("btn-mdl-overlay").addEventListener("click", () => {
   setRefSpriteOn(!refSpriteOn);
+});
+document.getElementById("btn-mesh-overlay")?.addEventListener("click", () => {
+  setOverlayOn(!overlayOn);
 });
 document.getElementById("btn-side-right")?.addEventListener("click", () => {
   setSideViewRight(!sideViewRight);
@@ -6613,6 +7175,11 @@ window.addEventListener("keydown", (e) => {
       return;
     }
     if (e.key === "Escape") {
+      if (bindJoint >= 0) {
+        e.preventDefault();
+        setBindJoint(-1);
+        return;
+      }
       if (pendingBind) {
         e.preventDefault();
         pendingBind = null;
@@ -6682,7 +7249,7 @@ async function restoreSharewareQuietly() {
       return;
     }
     const stored = await getStoredSharewareHandle();
-    if (stored && !Object.keys(sharewareModels).length) {
+    if (stored && !pakLumps) {
       const name = sharewareFolderName();
       setStatus(
         name

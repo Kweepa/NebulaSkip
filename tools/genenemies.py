@@ -24,13 +24,16 @@ BLOB_OUT = ROOT / "src" / "enemy_data_blob.asm"
 SIZES_OUT = ROOT / "src" / "enemy_sizes.asm"
 ENEMY_DIR = ROOT / "enemies"
 
+MESH_BATCH_MIN_VERTS = 2
 MESH_BATCH_VERTS = 16  # mesh.asm MESH_MAX_VERTS
 MESH_BATCH_EDGES = 32
 TYPES = ["Human", "Turnkey", "Strider", "Scorpion", "Skate", "Moth"]
 DOS_NAME = ["human", "turnkey", "strider", "scorpion", "skate", "moth"]
 ENEMY_POSE_MAX = 7680
 ENEMY_DATA_BASE = 0x0701  # mem.asm asserts its ENEMY_DATA_BASE == $0701
-META_ROW = 50  # mem.asm META_ROW; prepended to every .pose
+META_ROW = 57  # mem.asm META_ROW; prepended to every .pose
+ENEMY_MAX_SPHERES = 2  # keep in sync with editor/js/model.js
+ENEMY_SPHERE_R_MAX = 127  # quarter-anim-units (1/16 world units)
 PAIN_MAX = 4
 SV_MAX = 8  # stand variants per type incl. the plain stand clip at index 0; mem.asm SV_MAX
 PAIN_KEY = re.compile(r"^pain[a-z]?$")
@@ -95,6 +98,7 @@ ROLE_CLIPS = {
         "run": ("walk", None),
         "walk": ("walk", None),
         "attack": ["attack"],
+        "melee": ["melee"],
     },
     "Skate": {
         "stand": ("stand", None),
@@ -330,6 +334,18 @@ def attack_window(enemy: dict) -> tuple[int, int, int]:
     return stand[0], 1, clip_attack_frame({}, 1, DEFAULT_ATTACK_FRAME)
 
 
+def melee_window(enemy: dict) -> tuple[int, int, int]:
+    """Optional separate melee clip: start, len, clip-local hit frame. Falls back to attack_window."""
+    names = ROLE_CLIPS.get(enemy["name"], {}).get("melee") or []
+    want = {clip_key(n) for n in names if isinstance(n, str)}
+    for c in enemy.get("clips") or []:
+        if clip_key(c.get("name", "")) not in want:
+            continue
+        length = int(c["len"])
+        return int(c["start"]), length, clip_attack_frame(c, length, DEFAULT_ATTACK_FRAME)
+    return attack_window(enemy)
+
+
 def apply_export_clips(enemy: dict) -> None:
     """Keep only exportClips, remapping stick frames/starts. Missing list → all clips."""
     names = enemy.get("exportClips")
@@ -422,7 +438,13 @@ def stand_var_table(enemy: dict, nframes: int) -> tuple[list[int], list[int]]:
     return starts, lens
 
 
-def build_meta_row(name: str, enemy: dict, nframes: int, n_stored: int) -> bytes:
+def build_meta_row(
+    name: str,
+    enemy: dict,
+    nframes: int,
+    n_stored: int,
+    spheres: list[tuple[int, int]] = (),
+) -> bytes:
     """META_ROW-byte pose prefix. Offsets match copy_meta_row in loader.asm."""
     row = bytearray(META_ROW)
     o = 0
@@ -469,6 +491,25 @@ def build_meta_row(name: str, enemy: dict, nframes: int, n_stored: int) -> bytes
     for b in sv_starts + sv_lens:
         row[o] = b & 0xFF
         o += 1
+    ms, mln, mfr = melee_window(enemy)
+    if ms >= nframes or mln <= 0:
+        ms, mln, mfr = s, ln, attack_frame
+    else:
+        mln = min(mln, nframes - ms)
+        mfr = max(0, min(mln - 1, mfr))
+    row[o] = ms & 0xFF
+    row[o + 1] = mln & 0xFF
+    row[o + 2] = mfr & 0xFF
+    o += 3
+    sv0 = spheres[0][0] if len(spheres) > 0 else 0
+    sv1 = spheres[1][0] if len(spheres) > 1 else 0
+    sr0 = spheres[0][1] if len(spheres) > 0 else 0
+    sr1 = spheres[1][1] if len(spheres) > 1 else 0
+    row[o] = sv0 & 0xFF
+    row[o + 1] = sv1 & 0xFF
+    row[o + 2] = sr0 & 0xFF
+    row[o + 3] = sr1 & 0xFF
+    o += 4
     if o != META_ROW:
         raise SystemExit(f"{name}: meta row wrote {o} bytes, expected {META_ROW}")
     return bytes(row)
@@ -486,8 +527,8 @@ def enemy_nv(enemy: dict) -> int:
         raise SystemExit(f"{enemy['name']}: customSkeleton required")
     joints = (enemy.get("mdlRig") or {}).get("jointVerts") or []
     nv = len(joints) if joints else int(enemy.get("verts") or 0)
-    if not 12 <= nv <= MESH_BATCH_VERTS:
-        raise SystemExit(f"{enemy['name']}: vert count {nv} not in 12..{MESH_BATCH_VERTS}")
+    if not MESH_BATCH_MIN_VERTS <= nv <= MESH_BATCH_VERTS:
+        raise SystemExit(f"{enemy['name']}: vert count {nv} not in {MESH_BATCH_MIN_VERTS}..{MESH_BATCH_VERTS}")
     return nv
 
 
@@ -498,12 +539,33 @@ SPRITE_Q = 4
 
 
 def enemy_fine(enemy: dict) -> bool:
-    """Hand-posed sticks store quarter-units. Packed byte is round(v*4)."""
-    for c in enemy.get("clips") or []:
-        sp = c.get("sprites")
-        if isinstance(sp, list) and sp:
-            return True
+    """Pack stick coords at 1:1 anim units (world = v / 4 via scale_q4_88) so enemies stay ~4 world high."""
+    del enemy
     return False
+
+
+def parse_spheres(enemy: dict, nv: int) -> list[tuple[int, int]]:
+    """Up to ENEMY_MAX_SPHERES {vert, r}: vert index in 0..nv-1, r in quarter-anim-units (1..127)."""
+    name = enemy.get("name", "?")
+    out: list[tuple[int, int]] = []
+    for s in enemy.get("spheres") if isinstance(enemy.get("spheres"), list) else []:
+        if not isinstance(s, dict) or len(out) >= ENEMY_MAX_SPHERES:
+            continue
+        raw_v = s.get("vert")
+        if isinstance(raw_v, bool) or not isinstance(raw_v, (int, float)) or int(raw_v) != raw_v:
+            raise SystemExit(f"{name}: bad sphere vert {raw_v!r}")
+        vert = int(raw_v)
+        if not 0 <= vert < nv:
+            raise SystemExit(f"{name}: sphere vert {vert} out of 0..{nv - 1}")
+        try:
+            rq = js_round(float(s.get("r", 0)) * SPRITE_Q)
+        except (TypeError, ValueError):
+            continue
+        rq = max(0, min(ENEMY_SPHERE_R_MAX, rq))
+        if rq <= 0:
+            continue
+        out.append((vert, rq))
+    return out
 
 
 def pose_int(v, fine: bool) -> int:
@@ -511,7 +573,9 @@ def pose_int(v, fine: bool) -> int:
     return int(n)
 
 
-def one_batch(lines: list[list[int]], name: str) -> bytes:
+def one_batch(
+    lines: list[list[int]], name: str, extra_verts: list[int] | tuple[int, ...] = ()
+) -> bytes:
     """nslot, nedge, slot→vert, starts, ends, 0. File order. One batch or fail."""
     if not 1 <= len(lines) <= MESH_BATCH_EDGES:
         raise SystemExit(f"{name}: line count {len(lines)} not in 1..{MESH_BATCH_EDGES}")
@@ -527,9 +591,15 @@ def one_batch(lines: list[list[int]], name: str) -> bytes:
                 slots.append(v)
         starts.append(slots.index(ai))
         ends.append(slots.index(bi))
+    for v in extra_verts:
+        vi = int(v)
+        if vi not in slots:
+            if len(slots) >= MESH_BATCH_VERTS:
+                raise SystemExit(f"{name}: more than one batch")
+            slots.append(vi)
     nslot = len(slots)
-    if not 12 <= nslot <= MESH_BATCH_VERTS:
-        raise SystemExit(f"{name}: {nslot} slots not in 12..{MESH_BATCH_VERTS}")
+    if not MESH_BATCH_MIN_VERTS <= nslot <= MESH_BATCH_VERTS:
+        raise SystemExit(f"{name}: {nslot} slots not in {MESH_BATCH_MIN_VERTS}..{MESH_BATCH_VERTS}")
     return bytes([nslot, len(starts)]) + bytes(slots) + bytes(starts) + bytes(ends) + bytes([0])
 
 
@@ -537,8 +607,8 @@ WEAPON_SLOT = 12  # cube.asm try_enemy_muzzle
 
 
 def pin_vert_slot(body: bytearray, vert: int, anchor: int) -> bool:
-    """One batch of 12..16 slots: put vert in slot `anchor` and remap edge pairs."""
-    if not body or body[0] < 12 or body[0] > MESH_BATCH_VERTS:
+    """One batch of 2..16 slots: put vert in slot `anchor` and remap edge pairs."""
+    if not body or body[0] < MESH_BATCH_MIN_VERTS or body[0] > MESH_BATCH_VERTS:
         return False
     nslot = body[0]
     nedge = body[1]
@@ -565,13 +635,21 @@ def pin_vert_slot(body: bytearray, vert: int, anchor: int) -> bool:
     return True
 
 
-def skel_prefix(nv: int, lines: list[list[int]], name: str, weapon: int = WEAPON_SLOT) -> bytes:
+def skel_prefix(
+    nv: int,
+    lines: list[list[int]],
+    name: str,
+    weapon: int = WEAPON_SLOT,
+    extra_verts: list[int] | tuple[int, ...] = (),
+) -> tuple[bytes, list[int]]:
     ne = len(lines)
-    body = bytearray(one_batch(lines, name))
-    if pin_vert_slot(body, weapon, WEAPON_SLOT):
-        print(f"{name}: weapon vert {weapon} in slot {WEAPON_SLOT}")
+    body = bytearray(one_batch(lines, name, extra_verts))
+    anchor = min(WEAPON_SLOT, body[0] - 1) if body else WEAPON_SLOT
+    if pin_vert_slot(body, weapon, anchor):
+        print(f"{name}: weapon vert {weapon} in slot {anchor}")
     else:
-        print(f"{name}: weapon vert {weapon} not in slot {WEAPON_SLOT}")
+        print(f"{name}: weapon vert {weapon} not in slot {anchor}")
+    slots = list(body[2 : 2 + body[0]])
     size = SKEL_PFX + len(body)
     out = bytearray(size)
     out[0] = size & 0xFF
@@ -579,7 +657,7 @@ def skel_prefix(nv: int, lines: list[list[int]], name: str, weapon: int = WEAPON
     out[2] = nv & 0xFF
     out[3] = ne & 0xFF
     out[SKEL_PFX:] = body
-    return bytes(out)
+    return bytes(out), slots
 
 
 def export_type(enemy: dict) -> tuple[list[int], list[int], list[int], list[list[int]], list[dict], int]:
@@ -743,12 +821,14 @@ def main() -> None:
             weapon = int(raw_weapon)
         except (TypeError, ValueError):
             weapon = WEAPON_SLOT
-        prefix = skel_prefix(nv, lines, name, weapon)
+        raw_spheres = parse_spheres(enemy, nv)
+        prefix, slots = skel_prefix(nv, lines, name, weapon, [v for v, _ in raw_spheres])
+        sph_slots = [(slots.index(v), rq) for v, rq in raw_spheres]
         while True:
             pgx, pgy, pgz, pose_map, n_stored = pack_poses(
                 gx, gy, gz, enemy, nframes, nv
             )
-            row = build_meta_row(name, enemy, nframes, n_stored)
+            row = build_meta_row(name, enemy, nframes, n_stored, sph_slots)
             payload = (
                 prefix
                 + row
@@ -818,6 +898,11 @@ def main() -> None:
     slot16 = ", ".join(["0"] * (2 * SV_MAX))
     parts.append(f"enemy_sv_start\t!byte {slot16}")
     parts.append(f"enemy_sv_len\t!byte {slot16}")
+    for label in ("enemy_melee_start", "enemy_melee_len", "enemy_melee_frame"):
+        parts.append(f"{label}\t!byte {slot2}")
+    slot4 = "0, 0, 0, 0"
+    for label in ("enemy_sph_v", "enemy_sph_r"):
+        parts.append(f"{label}\t!byte {slot4}")
     parts.append("")
 
     data_text = "\n".join(parts) + "\n"

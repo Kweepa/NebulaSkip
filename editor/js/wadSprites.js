@@ -107,7 +107,7 @@ export function loadDoomSprites(buffer) {
       if (name.length < 6) continue;
       byName.set(name, lump);
       const prefix = name.slice(0, 4);
-      if (!letters.has(prefix)) continue;
+      if (!letters.has(prefix)) letters.set(prefix, []);
       const frame = name[4];
       const rotation = name.charCodeAt(5) - 48;
       install(rot, prefix, frame, rotation, false, name);
@@ -124,6 +124,12 @@ export function loadDoomSprites(buffer) {
   for (const list of letters.values()) list.sort();
   const cache = new Map();
   return { blob, palette, byName, rot, letters, cache };
+}
+
+/** Every sprite prefix in the WAD's S_START..S_END, sorted. */
+export function spritePrefixes(pack) {
+  if (!pack) return [];
+  return [...pack.letters.keys()].filter((p) => pack.letters.get(p).length).sort();
 }
 
 export function spriteLetters(pack, prefix) {

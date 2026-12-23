@@ -109,6 +109,30 @@ export const DOOM_SPRITE_PREFIX = {
 };
 export const WEAPON_VERT = 12;
 
+/** Doom sprite set (4-letter lump prefix) drawn behind the ortho panes: the enemy's pick, else the type default. */
+export function spritePrefixFor(e) {
+  return e?.spriteRef || DOOM_SPRITE_PREFIX[e?.name] || null;
+}
+
+function clampSpriteRef(s) {
+  const t = String(s || "").trim().toUpperCase();
+  return /^[A-Z0-9]{4}$/.test(t) ? t : null;
+}
+
+/** Reference mesh: a pak .mdl path (progs/soldier.mdl) or a project FBX (ref/fbx/run.fbx). Null otherwise. */
+function clampMeshRef(s) {
+  const raw = String(s || "").trim().replace(/\\/g, "/");
+  if (raw.length > 96) return null;
+  if (raw.toLowerCase().endsWith(".mdl")) return raw.toLowerCase();
+  if (raw.toLowerCase().endsWith(".fbx") && raw.startsWith("ref/fbx/") && !raw.includes("..")) return raw;
+  return null;
+}
+
+function clampMeshAnim(s) {
+  const t = String(s || "").trim();
+  return t && t.length <= 64 ? t : null;
+}
+
 /** Game muzzle reads batch slot 12. Export parks this vertex there. */
 export function clampWeaponVert(n, nv) {
   const count = Math.max(0, nv | 0);
@@ -121,7 +145,8 @@ export function clampWeaponVert(n, nv) {
 export const VERT_MIN = -128;
 export const VERT_MAX = 127;
 export const SKEL_VERT_MAX = 509;
-export const DEFAULT_MDL_SCALE = 0.7;
+/** MDL units -> stick quarter units. 0.175 = the old whole-unit 0.7, so packed bytes are unchanged. */
+export const DEFAULT_MDL_SCALE = 0.175;
 const OLD_DEFAULT_MDL_SCALE = 0.57;
 export const ANIM_ORBIT_DIST_MIN = 4;
 export const ANIM_ORBIT_DIST_MAX = 400;
@@ -163,8 +188,8 @@ export function parseEnemyCues(raw) {
 
 export function clampMdlScale(n) {
   const v = Number(n);
-  if (!Number.isFinite(v)) return DEFAULT_MDL_SCALE;
-  return Math.max(0.1, Math.min(2, v));
+  if (!Number.isFinite(v) || v <= 0) return DEFAULT_MDL_SCALE;
+  return Math.max(0.001, Math.min(50, v));
 }
 
 /**
@@ -971,6 +996,10 @@ export const ITEM_MAX_SPHERES = 2;
 /** Radius in units, quarter-unit steps, packed byte round(r*4) in 1..127. */
 export const ITEM_SPHERE_R_MIN = 1 / ITEM_POS_Q;
 export const ITEM_SPHERE_R_MAX = 127 / ITEM_POS_Q;
+/** Enemy spheres: up to two screen circles per enemy type (attached to a vertex + radius in anim units). */
+export const ENEMY_MAX_SPHERES = 2;
+export const ENEMY_SPHERE_R_MIN = ITEM_SPHERE_R_MIN;
+export const ENEMY_SPHERE_R_MAX = ITEM_SPHERE_R_MAX;
 /** Game camera focal length (mem.asm FOCAL) and the persp88 radius cap (PERSP_MAX), screen px in the 192x128 view. */
 export const SPHERE_FOCAL = 100;
 export const SPHERE_PERSP_MAX = 80;
@@ -1458,6 +1487,29 @@ export function parseItemSpheres(raw) {
       y: clampItemCoord(Number(s.y) || 0),
       z: clampItemCoord(Number(s.z) || 0),
       r: clampItemSphereR(s.r),
+    });
+  }
+  return out;
+}
+
+export function clampEnemySphereR(n) {
+  const q = Math.round(Number(n) * SPRITE_POS_Q) / SPRITE_POS_Q;
+  if (!Number.isFinite(q) || q < ENEMY_SPHERE_R_MIN) return ENEMY_SPHERE_R_MIN;
+  return Math.min(q, ENEMY_SPHERE_R_MAX);
+}
+
+/** Up to ENEMY_MAX_SPHERES {vert, r}: vertex index in 0..nv-1, r in anim units (quarter steps). Mirror of parse_spheres in tools/genenemies.py. */
+export function parseEnemySpheres(raw, nv) {
+  const count = Math.max(0, nv | 0);
+  const out = [];
+  for (const s of Array.isArray(raw) ? raw : []) {
+    if (!s || typeof s !== "object" || out.length >= ENEMY_MAX_SPHERES) continue;
+    const vert = Number(s.vert);
+    if (!Number.isInteger(vert) || vert < 0 || vert >= count) continue;
+    if (!(Math.round(Number(s.r) * SPRITE_POS_Q) > 0)) continue;
+    out.push({
+      vert,
+      r: clampEnemySphereR(s.r),
     });
   }
   return out;
@@ -2074,14 +2126,17 @@ export function clampSkelVert(n) {
   return Math.max(-SKEL_VERT_MAX, Math.min(SKEL_VERT_MAX, v));
 }
 
+/**
+ * Every enemy stick uses quarter units: the packed pose byte is round(v*4), read as-is by the game.
+ */
 export function vertLimitFor(enemy) {
-  if (enemyHasSprites(enemy)) return VERT_MAX / SPRITE_POS_Q;
+  if (enemy) return VERT_MAX / SPRITE_POS_Q;
   return enemy?.customSkeleton ? SKEL_VERT_MAX : VERT_MAX;
 }
 
 export function clampVertFor(enemy) {
-  if (enemyHasSprites(enemy)) return clampSpriteVert;
-  return enemy?.customSkeleton ? clampSkelVert : clampVert;
+  if (enemy) return clampSpriteVert;
+  return clampVert;
 }
 
 export function aabbEnd(box) {
@@ -2872,6 +2927,18 @@ export function enemyPlacementWorldVerts(obj, template, now = performance.now(),
   });
 }
 
+/** World-space spheres for a placed enemy/spawn figure, matching enemyPlacementWorldVerts scale. */
+export function enemyPlacementWorldSpheres(tmpl, verts) {
+  if (!tmpl?.spheres?.length || !verts?.length) return [];
+  const s = LAYOUT_ENEMY_SCALE;
+  const out = [];
+  for (const sp of tmpl.spheres) {
+    const v = verts[sp.vert];
+    if (v) out.push({ x: v.x, y: v.y, z: v.z, r: sp.r * s });
+  }
+  return out;
+}
+
 export function findEnemyTemplate(doc, name) {
   return (doc.enemies || []).find((e) => e.name === name) || doc.enemies?.[0] || null;
 }
@@ -3088,7 +3155,7 @@ const ROLE_CLIPS = {
     alert: ["stand"],
     run: ["walk"],
     walk: ["walk"],
-    attack: ["attack"],
+    attack: ["attack", "melee"],
   },
   Skate: {
     stand: ["stand"],
@@ -4172,6 +4239,8 @@ function parseClipMeta(raw) {
     const clip = { name, start: c?.start | 0, len: Math.max(1, c?.len | 0) };
     if (Array.isArray(c?.sprites)) clip.sprites = c.sprites.map((s) => String(s || "A").slice(0, 1));
     if (c?.standVar) clip.standVar = true;
+    const meshAnim = clampMeshAnim(c?.meshAnim);
+    if (meshAnim) clip.meshAnim = meshAnim;
     const sound = parseClipSound(c?.sound);
     if (sound) {
       clip.sound = sound;
@@ -4192,6 +4261,7 @@ function persistClip(c) {
     out.sprites = c.sprites.map((s) => String(s || "A").slice(0, 1));
   }
   if (c.standVar) out.standVar = true;
+  if (c.meshAnim) out.meshAnim = c.meshAnim;
   if (c.sound) {
     out.sound = c.sound;
     out.soundFrame = c.soundFrame | 0;
@@ -4853,10 +4923,17 @@ export function normalizeDocument(raw) {
       enemy.cues = parseEnemyCues(e.cues);
       migrateEnemyClipSounds(enemy);
       enemy.weaponVert = clampWeaponVert(e.weaponVert, enemy.verts);
+      const spheres = parseEnemySpheres(e.spheres, enemy.verts);
+      if (spheres.length) enemy.spheres = spheres;
       enemy.hp = clampEnemyHp(e.hp, enemy.name);
       enemy.painChance = clampEnemyPainChance(e.painChance, enemy.name);
       enemy.blockR = clampEnemyBlockR(e.blockR);
       if (typeof e.ghostItem === "string" && e.ghostItem) enemy.ghostItem = e.ghostItem;
+      const spriteRef = clampSpriteRef(e.spriteRef);
+      if (spriteRef) enemy.spriteRef = spriteRef;
+      const meshRef = clampMeshRef(e.meshRef);
+      if (meshRef) enemy.meshRef = meshRef;
+      if (e.meshScale != null) enemy.meshScale = clampMdlScale(e.meshScale);
       const exportClips = normalizeExportClips(e.exportClips);
       if (exportClips) enemy.exportClips = exportClips;
       doc.enemies.push(enemy);
@@ -4931,7 +5008,7 @@ export function boneTree(lines, n) {
 /** clampVertFor, but rounding to the nearest grid step instead of truncating. */
 export function snapVertFor(enemy) {
   const clamp = clampVertFor(enemy);
-  return enemyHasSprites(enemy) ? clamp : (n) => clamp(Math.round(n));
+  return enemy ? clamp : (n) => clamp(Math.round(n));
 }
 
 function vlen(x, y, z) {

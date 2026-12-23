@@ -298,7 +298,7 @@ ENEMY_DATA_BASE	= $0701			; boot-loaded enemy_data_blob.asm
 }
 ; Pose prefix copied into one of two resident rows. Offsets match genenemies.py.
 META_STAND_START	= 0
-META_ROW		= 50
+META_ROW		= 57
 ; Knockback and damage source (enemy.asm). Free RAM between the enemy tables and AI_ENTRY_LO.
 KB_BSS		= $0780
 kb_dp		= KB_BSS			; ENEMY_MAX: push octant << 5 | pending push 0..31

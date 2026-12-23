@@ -255,19 +255,8 @@ ai_moth_entry
 	stx obj_i
 	+lda_mx en_type
 	sta ent_type
-	ldy #RKT_WRIST_L
+	ldy #1				; thorax/head hub (weaponVert = 1)
 	jsr ent_vert_world
-	lda org_yh
-	pha
-	ldy #RKT_WRIST_R
-	jsr ent_vert_world
-	pla
-	cmp org_yh
-	bcc .fire_hand
-	beq .fire_hand
-	ldy #RKT_WRIST_L
-	jsr ent_vert_world
-.fire_hand
 	jsr rkt_alloc
 	bcc .throw_rts
 	stx obj_i

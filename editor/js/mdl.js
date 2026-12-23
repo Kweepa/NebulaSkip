@@ -253,7 +253,7 @@ function decodeConverted(mdl, frameIndex) {
 export function mdlEditorVerts(mdl, frameIndex, scale) {
   const raw = decodeConverted(mdl, frameIndex);
   const n = Number(scale);
-  const s = Number.isFinite(n) ? Math.max(0.1, Math.min(2, n)) : 0.7;
+  const s = Number.isFinite(n) ? Math.max(0.02, Math.min(2, n)) : 0.175;
   return raw.map((v) => ({ x: v.x * s, y: (v.y + HULL_FLOOR) * s, z: v.z * s }));
 }
 

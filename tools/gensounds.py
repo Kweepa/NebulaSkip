@@ -68,7 +68,7 @@ SYNTH = {
 # Cue idents per type. Skate and Moth borrow the Strider and Scorpion sets until they get their own. melee/shoot are what a clip sound frame plays.
 ENEMY_CUES = {
     "Human": {"sight": "POSIT1", "wince": "POPAIN", "shoot": "PISTOL_E", "death": "PODTH1"},
-    "Scorpion": {"sight": "BGSIT1", "wince": "POPAIN", "shoot": "CLAW", "death": "BGDTH1"},
+    "Scorpion": {"sight": "BGSIT1", "wince": "POPAIN", "melee": "CLAW", "shoot": "CLAW", "death": "BGDTH1"},
     "Strider": {"sight": "SGTSIT", "wince": "DMPAIN", "melee": "SGTATK", "death": "SGTDTH"},
     "Turnkey": {"sight": "BRSSIT", "wince": "DMPAIN", "melee": "CLAW", "death": "BRSDTH"},
     "Skate": {"sight": "SGTSIT", "wince": "DMPAIN", "melee": "SGTATK", "death": "SGTDTH"},

@@ -56,6 +56,7 @@ ai_strider_entry
 	lda en_step_h,x
 	sbc #>DOOM_STEP_MS
 	sta en_step_h,x
+	jsr select_dodge_dir		; re-aim every cell; else it holds one octant past the player
 	jsr enemy_try_step
 	ldx enemy_idx
 	jmp .slp

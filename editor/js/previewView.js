@@ -10,6 +10,7 @@ import {
   a8Hex,
   a8InkHex,
   enemyPlacementWorldVerts,
+  enemyPlacementWorldSpheres,
   findEnemyTemplate,
   figureTemplateName,
   isFigureObject,
@@ -467,6 +468,7 @@ export class PreviewView {
         for (const [i, j] of tmpl.lines) {
           if (verts[i] && verts[j]) this.#stroke(ctx, cam, verts[i], verts[j], color);
         }
+        for (const s of enemyPlacementWorldSpheres(tmpl, verts)) this.#sphere(ctx, cam, s, color);
       }
       return;
     }

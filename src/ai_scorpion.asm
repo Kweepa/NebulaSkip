@@ -141,7 +141,7 @@ ai_scorpion_entry
 	sta en_timer_h,x
 	jmp select_dodge_dir
 
-; Melee claws. Missile throws one fireball. Same attack clip.
+; Melee bite. Missile throws one fireball from the tail.
 .fire
 	ldx enemy_idx
 	lda atk_kind,x
@@ -172,19 +172,8 @@ ai_scorpion_entry
 	stx obj_i
 	+lda_mx en_type
 	sta ent_type
-	ldy #RKT_WRIST_L
+	ldy #15				; tail stinger tip (weaponVert = 15)
 	jsr ent_vert_world
-	lda org_yh
-	pha
-	ldy #RKT_WRIST_R
-	jsr ent_vert_world
-	pla
-	cmp org_yh
-	bcc .fire_hand
-	beq .fire_hand
-	ldy #RKT_WRIST_L
-	jsr ent_vert_world
-.fire_hand
 	jsr rkt_alloc
 	bcc .throw_rts
 	stx obj_i

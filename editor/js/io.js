@@ -445,6 +445,38 @@ export async function readProjectBytes(relPath) {
   return (await fh.getFile()).arrayBuffer();
 }
 
+/** Write bytes to a path under the open NebulaSkip folder, creating folders. False when no folder is open. */
+export async function writeProjectBytes(relPath, bytes) {
+  if (!projectDirHandle) return false;
+  if (!(await ensurePermission(projectDirHandle, "readwrite"))) {
+    throw new Error("No write permission for the NebulaSkip folder");
+  }
+  const parts = relPath.split("/");
+  let dir = projectDirHandle;
+  for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i], { create: true });
+  const fh = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+  const w = await fh.createWritable();
+  await w.write(bytes);
+  await w.close();
+  return true;
+}
+
+/** Paths (relDir/name) of the files in a folder under the open project with the given extension, sorted. */
+export async function listProjectFiles(relDir, ext) {
+  if (!projectDirHandle) return [];
+  let dir = projectDirHandle;
+  try {
+    for (const part of relDir.split("/")) dir = await dir.getDirectoryHandle(part);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === "file" && name.toLowerCase().endsWith(ext)) out.push(`${relDir}/${name}`);
+  }
+  return out.sort();
+}
+
 export async function readRepoFile(dirHandle, name) {
   if (!(await ensurePermission(dirHandle, "read"))) {
     throw new Error("No read permission for the repo folder");

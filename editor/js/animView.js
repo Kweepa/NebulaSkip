@@ -2,6 +2,7 @@ import {
   aabbCenter,
   clipForFrame,
   clampVertFor,
+  clampEnemySphereR,
   bonePivotFor,
   enemyHasSprites,
   lockBoneLength,
@@ -31,7 +32,11 @@ import {
 } from "./gizmo.js";
 
 const ANIM_BOX_CLICK = 4;
+const ANIM_RING_HIT = 7;
 const ANIM_ZOOM_K = 0.008;
+const ANIM_SPHERE_COL = "#e08a3e";
+const ANIM_SPHERE_COL_HOT = "#ffb36b";
+const ANIM_SPHERE_COL_SEL = "#d4a017";
 function clampAnimDist(d) {
   return Math.max(ANIM_ORBIT_DIST_MIN, Math.min(ANIM_ORBIT_DIST_MAX, d));
 }
@@ -46,6 +51,7 @@ export class AnimView {
     this.drag = null;
     this.hover = -1;
     this.hoverLine = -1;
+    this.hoverRing = -1;
     this.hoverGizmo = null;
     this.enabled = false;
     this._ro = new ResizeObserver(() => this.resize());
@@ -167,6 +173,19 @@ export class AnimView {
       maxx = Math.max(maxx, v.x);
       maxy = Math.max(maxy, v.y);
       maxz = Math.max(maxz, v.z);
+    }
+    if (this.#hasStick()) {
+      const enemy = this.opts.getEnemy();
+      for (const sp of enemy?.spheres || []) {
+        const v = points[sp.vert];
+        if (!v) continue;
+        minx = Math.min(minx, v.x - sp.r);
+        miny = Math.min(miny, v.y - sp.r);
+        minz = Math.min(minz, v.z - sp.r);
+        maxx = Math.max(maxx, v.x + sp.r);
+        maxy = Math.max(maxy, v.y + sp.r);
+        maxz = Math.max(maxz, v.z + sp.r);
+      }
     }
     const box = {
       x: minx,
@@ -321,6 +340,37 @@ export class AnimView {
     return best;
   }
 
+  #sphereScreen(sp, verts, cam = this.#cam()) {
+    const v = verts?.[sp.vert];
+    if (!v) return null;
+    const w = this.cssW;
+    const h = this.cssH;
+    const pr = projectPoint(v, cam, w, h);
+    if (!pr.ok) return null;
+    const upp = pr.z / (Math.min(w, h) * 0.9);
+    return { sx: pr.sx, sy: pr.sy, z: pr.z, upp, rad: sp.r / upp };
+  }
+
+  #hitSphereRing(mx, my) {
+    if (this.#binding() || !this.#hasStick()) return -1;
+    const enemy = this.opts.getEnemy();
+    const verts = enemy?.frames?.[this.opts.getFrame()];
+    if (!verts || !enemy.spheres?.length) return -1;
+    const cam = this.#cam();
+    let best = -1;
+    let bestD = ANIM_RING_HIT;
+    enemy.spheres.forEach((sp, i) => {
+      const s = this.#sphereScreen(sp, verts, cam);
+      if (!s || s.rad > 4 * Math.max(this.cssW, this.cssH)) return;
+      const d = Math.abs(Math.hypot(mx - s.sx, my - s.sy) - s.rad);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
   zoomBy(factor) {
     this.orbit.dist = clampAnimDist(this.orbit.dist * factor);
     this.opts.onZoomSync?.();
@@ -426,6 +476,13 @@ export class AnimView {
         this.draw();
         return;
       }
+      const si = this.#hitSphereRing(p.x, p.y);
+      if (si >= 0) {
+        this.drag = { kind: "sphere-r", si, undoStarted: false };
+        this.canvas.setPointerCapture(e.pointerId);
+        this.draw();
+        return;
+      }
     }
     this.drag = { kind: "box", start: p, end: p, additive: e.shiftKey };
     this.canvas.setPointerCapture(e.pointerId);
@@ -443,6 +500,8 @@ export class AnimView {
           ? hitTranslateGizmo(prim.v, this.#cam(), this.cssW, this.cssH, p.x, p.y)
           : null;
       this.hoverLine = binding || this.hover >= 0 || this.hoverGizmo ? -1 : this.#hitLine(p.x, p.y);
+      this.hoverRing =
+        binding || this.hover >= 0 || this.hoverGizmo || this.hoverLine >= 0 ? -1 : this.#hitSphereRing(p.x, p.y);
       this.draw();
       return;
     }
@@ -481,6 +540,25 @@ export class AnimView {
     }
     if (this.drag.kind === "box") {
       this.drag.end = p;
+      this.draw();
+      return;
+    }
+    if (this.drag.kind === "sphere-r") {
+      const enemy = this.opts.getEnemy();
+      const verts = enemy?.frames?.[this.opts.getFrame()];
+      const sp = enemy?.spheres?.[this.drag.si];
+      const s = sp && this.#sphereScreen(sp, verts);
+      if (s && s.upp > 0) {
+        const nextR = clampEnemySphereR(Math.hypot(p.x - s.sx, p.y - s.sy) * s.upp);
+        if (nextR !== sp.r) {
+          if (!this.drag.undoStarted) {
+            this.opts.beginUndo?.();
+            this.drag.undoStarted = true;
+          }
+          sp.r = nextR;
+          this.opts.onChange?.();
+        }
+      }
       this.draw();
       return;
     }
@@ -535,7 +613,7 @@ export class AnimView {
         this.#cam(),
         this.cssW,
         this.cssH,
-        !enemyHasSprites(enemy)
+        false
       );
       if (delta == null) return;
       const clamp = clampVertFor(enemy);
@@ -557,7 +635,7 @@ export class AnimView {
       const ray = screenRay(p.x, p.y, this.#cam(), this.cssW, this.cssH);
       const hit = intersectPlane(ray.origin, ray.dir, this.drag.grab, this.drag.planeN);
       if (!hit) return;
-      const fine = enemyHasSprites(enemy);
+      const fine = true;
       const raw = (n) => (fine ? n : Math.round(n));
       let dx = raw(hit.point.x - this.drag.grab.x);
       let dy = raw(hit.point.y - this.drag.grab.y);
@@ -929,6 +1007,26 @@ export class AnimView {
         const sel = !binding && selectedLines.includes(li);
         const ho = !binding && li === this.hoverLine;
         this.#strokeSeg(ctx, cam, w, h, verts[i], verts[j], sel ? "#f2d36b" : ho ? "#fff" : "#c8ccd4", sel || ho ? 2.5 : 1.5);
+      });
+
+      (enemy.spheres || []).forEach((sp, i) => {
+        const s = this.#sphereScreen(sp, verts, cam);
+        if (!s || s.rad < 0.5 || s.rad > 4 * Math.max(w, h)) return;
+        const sel = !binding && shown.includes(sp.vert);
+        const hot = !binding && (this.hoverRing === i || (this.drag?.kind === "sphere-r" && this.drag.si === i));
+        const col = hot ? ANIM_SPHERE_COL_HOT : sel ? ANIM_SPHERE_COL_SEL : ANIM_SPHERE_COL;
+        ctx.beginPath();
+        ctx.arc(s.sx, s.sy, s.rad, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(224, 138, 62, 0.07)";
+        ctx.fill();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = hot ? 2.5 : 1.5;
+        ctx.stroke();
+        if (hot) {
+          ctx.fillStyle = col;
+          ctx.font = "11px Segoe UI, sans-serif";
+          ctx.fillText(`r=${sp.r}`, s.sx + s.rad + 4, s.sy - 4);
+        }
       });
 
       verts.forEach((v, i) => {

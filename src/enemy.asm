@@ -336,7 +336,13 @@ enemy_anim_step
 	jmp .eas_n
 .eas_atlen
 	jsr ldy_slot
+	lda atk_kind,x
+	beq .eas_mff
 	lda enemy_fire_frame,y
+	jmp .eas_chk_ff
+.eas_mff
+	lda enemy_melee_frame,y
+.eas_chk_ff
 	bmi .eas_atlen_go			; $ff = none
 	cmp en_sfx_old
 	beq .eas_atlen_go			; already were on fire frame
@@ -353,7 +359,16 @@ enemy_anim_step
 	pla
 	ldx enemy_idx
 	jsr ldy_slot
+	pha
+	lda atk_kind,x
+	beq .eas_mlen
+	pla
 	cmp enemy_attack_len,y
+	jmp .eas_al_done
+.eas_mlen
+	pla
+	cmp enemy_melee_len,y
+.eas_al_done
 	bcs +
 	jmp .eas_n
 +
@@ -563,6 +578,8 @@ select_dodge_dir
 	beq .sdd_zig			; turnkey closes, doesn't back off
 	cpy #ENT_MOTH
 	beq .sdd_zig			; nor does the moth (it holds off in its own AI)
+	cpy #ENT_STRIDER
+	beq .sdd_zig			; melee only: backing off inside 8 kept it out of kick range
 	jsr enemy_chebyshev
 	cmp #GRUNT_BACKOFF + 1
 	bcs .sdd_zig

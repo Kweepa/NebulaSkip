@@ -145,8 +145,44 @@ item_spheres
 .is_rts
 	rts
 
-; sph_v = mesh vertex, sph_rq = radius in quarter-units
+; Editor spheres on enemies (enemy_sph_v / enemy_sph_r, 2 slots per resident type).
+; Called from enemy_project right after mesh_clip: PROJ_X/Y, CAM_Z and VOC are valid.
+; Radius is quarter-anim-units (1/16 world units): shift 4 -> 8.8 world (r / 4).
+enemy_spheres
+	lda ent_type
+	cmp meta_slot_type
+	beq .es_s0
+	lda #2
+	bne .es_go
+.es_s0
+	lda #0
+.es_go
+	sta sph_i
+	lda #2
+	sta sph_n
+.es_loop
+	ldy sph_i
+	lda enemy_sph_r,y
+	beq .es_next
+	sta sph_rq
+	lda enemy_sph_v,y
+	sta sph_v
+	lda #4
+	jsr sph_one_sh
+.es_next
+	inc sph_i
+	dec sph_n
+	bne .es_loop
+	rts
+
+; sph_v = mesh vertex, sph_rq = radius in quarter-units (items: shift = item_scale_shl + 6)
 sph_one
+	lda item_scale_shl
+	clc
+	adc #6
+; Alternate entry: A = left-shift count from sph_rq to 8.8 world units (enemies pass 4).
+sph_one_sh
+	sta sph_shl
 	ldx sph_v
 	lda VOC,x
 	bpl +
@@ -170,15 +206,12 @@ sph_one
 	sta z_eye
 	lda CAM_ZH,x
 	sta z_eye_h
-	; ylo:yhi = rq * 64 << scale shift (8.8 world units), capped below the sign bit
+	; ylo:yhi = rq << sph_shl (8.8 world units), capped below the sign bit
 	lda sph_rq
 	sta ylo
 	lda #0
 	sta yhi
-	lda item_scale_shl
-	clc
-	adc #6
-	tax
+	ldx sph_shl
 .so_sh
 	asl ylo
 	rol yhi
@@ -578,6 +611,7 @@ sph_mt
 ; Named state (segment A is RAM; no ZP aliasing, see .claude/rules/no-zp-alias.md).
 item_slot_cur	!byte 0			; slot fill_item_verts last chose
 item_scale_shl	!byte 0			; its thing scale shift 0..3
+sph_shl		!byte 0			; left-shift count for sph_rq -> 8.8 world radius
 sph_dl		!byte 0			; Bresenham decision variable (16-bit signed)
 sph_dh		!byte 0
 sph_red		!byte 0			; 0 ink item sphere, 1 red projectile

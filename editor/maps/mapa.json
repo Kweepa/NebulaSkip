@@ -19,7 +19,6 @@
       "dir": 1,
       "name": "Docking Bay",
       "a8Bg": 6,
-      "noCombat": true,
       "shape": "box",
       "rx": 0,
       "ry": 0,
@@ -2164,6 +2163,22 @@
       "text": "Access denied",
       "tag": "",
       "roomId": "dfb52cf6-6552-49d8-81a1-742dfb72fa08"
+    },
+    {
+      "id": "9cea6367-0bf7-4e2d-9f65-8daa8376def7",
+      "kind": "enemy",
+      "x": 170,
+      "y": 64,
+      "z": 75,
+      "sx": 2,
+      "sy": 4,
+      "sz": 2,
+      "face": "+z",
+      "axis": "z",
+      "dir": 1,
+      "rot": 0,
+      "enemy": "Strider",
+      "roomId": "a332164c-ce1a-4e8d-9cbe-e03e03ff0541"
     }
   ],
   "cutscene": {

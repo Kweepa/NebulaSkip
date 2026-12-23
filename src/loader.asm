@@ -861,6 +861,30 @@ copy_meta_row
 	lda #>enemy_sv_len
 	sta dst_ptr+1
 	jsr .cmr_oct
+	ldx meta_scratch
+	lda (src_ptr),y
+	sta enemy_melee_start,x
+	iny
+	lda (src_ptr),y
+	sta enemy_melee_len,x
+	iny
+	lda (src_ptr),y
+	sta enemy_melee_frame,x
+	lda meta_scratch
+	asl
+	tax
+	iny
+	lda (src_ptr),y
+	sta enemy_sph_v,x
+	iny
+	lda (src_ptr),y
+	sta enemy_sph_v+1,x
+	iny
+	lda (src_ptr),y
+	sta enemy_sph_r,x
+	iny
+	lda (src_ptr),y
+	sta enemy_sph_r+1,x
 	clc
 	lda load_dest
 	adc #META_ROW

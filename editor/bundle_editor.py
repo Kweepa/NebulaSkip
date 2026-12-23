@@ -22,6 +22,7 @@ JS_ORDER = [
   "js/io.js",
     "js/pak.js",
     "js/mdl.js",
+    "js/fbx.js",
     "js/layoutView.js",
     "js/overheadView.js",
     "js/previewView.js",
@@ -124,6 +125,7 @@ def main() -> None:
         <ul id="enemy-list" class="object-list"></ul>
         <div class="toolbar-actions mdl-overlay-row">
           <button type="button" id="btn-mdl-overlay" class="toggle active">Ref sprite</button>
+          <button type="button" id="btn-mesh-overlay" class="toggle active" title="Reference mesh in the perspective view (pick it under References)">Ref mesh</button>
           <button type="button" id="btn-side-right" class="toggle active" title="Side view: on = right view, off = left view (mirrors the axis and the sprite)">Right view</button>
           <button type="button" id="btn-collision-overlay" class="toggle active" title="Player-vs-enemy block volume (ENEMY_BLOCK_R x ENEMY_CULL_H)">Collision</button>
         </div>

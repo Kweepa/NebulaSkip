@@ -1,6 +1,6 @@
 # Nebula Skip: game design
 
-What the whole game is: story, maps, bounties, items, gates. How things work lives elsewhere (`README.md`, `editor_design.md`, `memorymap.md`).
+What the whole game is: story, maps, bounties, items, gates. How things work lives elsewhere (README.md, editor_design.md, memorymap.md).
 
 Sections and rows are marked:
 
@@ -8,9 +8,7 @@ Sections and rows are marked:
 - **[agreed]** is Steve's call.
 - **[proposed]** is a suggestion. Change or strike freely.
 
-Data sources: `bounties.csv`, `shop.csv`, `ship_map.csv`, `crimes.txt`, `readthis.txt`, `ending.txt`, `editor/maps/map*.json`.
-
----
+Data sources: bounties.csv, shop.csv, ship_map.csv, crimes.txt, readthis.txt, ending.txt, the map JSON files in editor/maps/.
 
 ## 1. Pitch
 
@@ -37,9 +35,9 @@ This plan has **11**, with room for a twelfth.
 | A | Boot, menu, engine | ~650 |
 | B | 11 maps and cutscenes, enemy banks, save | ~730 |
 
-Flip once after the menu and never again while playing. To keep that possible: **nothing on side A may be needed during play, and side B stays under 1035 sectors.** It needs a second image from `mkatr.py` and a "turn the disk over" prompt that checks which side is in.
+Flip once after the menu and never again while playing. To keep that possible: **nothing on side A may be needed during play, and side B stays under 1035 sectors.** It needs a second image from mkatr.py and a "turn the disk over" prompt that checks which side is in.
 
-The directory holds 31 files in a 512-byte buffer that is already full. One image with 11 maps, cutscenes and 6 enemy banks makes 39, so until the split `LoadPrg` has to search it a sector at a time.
+The directory holds 31 files in a 512-byte buffer that is already full. One image with 11 maps, cutscenes and 6 enemy banks makes 39, so until the split LoadPrg has to search it a sector at a time.
 
 ### Other limits
 
@@ -59,7 +57,7 @@ The real budget is authoring time, so maps come in sizes: **L** (25+ rooms), **M
 
 ### What a room can hold [agreed: a few objects, a couple of enemies, a few doors]
 
-Every room has to be drawn from these. Worst view from any doorway, measured with `tools/perftour.py`:
+Every room has to be drawn from these. Worst view from any doorway, measured with tools/perftour.py:
 
 | Room | Contents | Worst frame |
 | :--- | :--- | ---: |
@@ -126,9 +124,9 @@ What braces do for Syzygy and mushrooms do for Zuzax: you should know the map fr
 
 ### Told so far [built]
 
-- **Opening** (`readthis.txt`): the DNA's Edict 451-F deregulates fugitive extraction. "We don't have the brig space."
+- **Opening** (readthis.txt): the DNA's Edict 451-F deregulates fugitive extraction. "We don't have the brig space."
 - **Contracts**: station lowlifes, rebel miners, a heist-prone troubadour, cave smugglers. Four different issuers.
-- **Ending** (`ending.txt`): miscreants hunted, debts paid, and don't miss the Space Cadet pinball championships.
+- **Ending** (ending.txt): miscreants hunted, debts paid, and don't miss the Space Cadet pinball championships.
 
 ### Through-line [agreed: the creditors are behind everything]
 
@@ -146,34 +144,34 @@ No dialogue system, so only what exists: blip pages, contract descriptions (5 li
 
 ### Two endings
 
-`end_level` is a leftover from the Doom/Quake port and isn't used. [agreed] It is also the only thing that shows the ending pages, so they need a new way in.
+end_level is a leftover from the Doom/Quake port and isn't used. [agreed] It is also the only thing that shows the ending pages, so they need a new way in.
 
 Both endings [agreed] are chosen on Port Aphelion and play when you go back to your ship and leave. [proposed]
 
-- **Paid.** You made the last payment. The current `ending.txt`, more or less as it is. Everyone you killed still owes.
+- **Paid.** You made the last payment. The current ending.txt, more or less as it is. Everyone you killed still owes.
 - **Cancelled.** You settled the lenders. A draft: *"With nobody left to owe, the outer nebula wakes up rich and confused. The DNA regrets to inform you that there is now a bounty on your head. The issuer is a formality. See you in Nebula Skip II."*
 
-`ending.txt` is one list of pages today, so it needs a split, and `game_complete` needs to say which one.
+ending.txt is one list of pages today, so it needs a split, and game_complete needs to say which one.
 
 ## 4. The nebula
 
 ### Chart [proposed, apart from the four built]
 
-Columns and rows as in `ship_map.csv`. Every node has its own row.
+Columns and rows as in ship_map.csv. Every node has its own row.
 
-```text
-row  2        Hulk Penitent
-row  3                    Relay Nine
-row  5      Port Perihelion
-row  6              Tilt Station
-row  7                      Zuzax
-row  9                 Verdan
-row 10    The Breakers
-row 11                         Cinder
-row 12         Syzygy Rock
-row 13                   Port Aphelion
-row 14     Tarn
-```
+| Row | Column | Place |
+| :--- | :--- | :--- |
+| 2 | 6 | Hulk Penitent |
+| 3 | 18 | Relay Nine |
+| 5 | 4 | Port Perihelion |
+| 6 | 12 | Tilt Station |
+| 7 | 20 | Zuzax |
+| 9 | 15 | Verdan |
+| 10 | 2 | The Breakers |
+| 11 | 23 | Cinder |
+| 12 | 7 | Syzygy Rock |
+| 13 | 17 | Port Aphelion |
+| 14 | 3 | Tarn |
 
 ### Maps
 
@@ -214,7 +212,7 @@ That is 8 shop rows with a recharge, and the screen shows 6. The list scrolls [b
 
 Keycards (alpha red, beta blue, gamma yellow) are per map and dropped when you leave. They gate *within* a map; gear gates *between* maps.
 
-`shop_owned` is a 16-bit mask with 5 bits used. It is already quicksaved and can already drive remote doors. Found and bought gear should set the same bit, as the boost pack does.
+shop_owned is a 16-bit mask with 5 bits used. It is already quicksaved and can already drive remote doors. Found and bought gear should set the same bit, as the boost pack does.
 
 ### Upgrades [proposed]
 
@@ -228,7 +226,7 @@ The four items above open things. These don't: they're permanent, so more of the
 | **The Penitent's bell** | Hulk Penitent | Story only: proof of what the lenders did, and the reason to go after them |
 
 - Found only, never sold. They'd only pad the shop list.
-- Each is a bit in `shop_owned`: 5 used, 2 more for charges and the suit, 4 for these, 5 left.
+- Each is a bit in shop_owned: 5 used, 2 more for charges and the suit, 4 for these, 5 left.
 - Nothing to draw but the pickup, so each counts as a prop in its room.
 - The Receiver reads the per-map records (engine 1), plus a bounty total for maps you haven't visited.
 - How much less damage and more punch: decide by playing. Code space not checked.
@@ -258,7 +256,7 @@ With the DNA rig, the scanner beeps when there's a body in the room that still n
 - Lowest sound priority, so doors and shots cut over it.
 - Works outside too. It's inside your helmet.
 
-Code is `rig_beep` in `src/rig.asm` (`RB_MIN` and `RB_DIST_MAX` set the rate). The sound is `BEEP` in `tools/gensounds.py`.
+Code is rig_beep in src/rig.asm (RB_MIN and RB_DIST_MAX set the rate). The sound is BEEP in tools/gensounds.py.
 
 ### Vacuum
 
@@ -323,8 +321,8 @@ Replaces the slag crab. Something that lives in the refinery's heat, drawn to th
 
 - **Body:** about 12 points. Head, thorax and tail on one line, two antennae, and three points a wing (root, fore tip, hind tip) so each wing reads as two lobes. One more point for the fireball's muzzle.
 - **Clips:** the wing beat is the stand and walk clip, a short loop of the wing tips swinging up and down about the body line. Attack is a wing snap forward. Death drops it, wings folded.
-- **Fires fireballs:** a red circle. Reuse the Imp's fireball (`RKT_F_FIREBALL`: clears on impact, no splash). Slower to reattack than the Imp.
-- **Hovers:** it keeps its height and is never snapped to the floor. A step is legal if there is any floor under it at any depth, so it crosses pits, slag channels and gaps between machines that the player has to go round. Quake64's Scrag does exactly this (`enemy_try_step` / `enemy_patrol_step` skip the floor snap, `enemy_floor_ok` takes any floor below), so it's a type check in three places, not a new mover.
+- **Fires fireballs:** a red circle. Reuse the Imp's fireball (RKT_F_FIREBALL: clears on impact, no splash). Slower to reattack than the Imp.
+- **Hovers:** it keeps its height and is never snapped to the floor. A step is legal if there is any floor under it at any depth, so it crosses pits, slag channels and gaps between machines that the player has to go round. Quake64's Scrag does exactly this (enemy_try_step / enemy_patrol_step skip the floor snap, enemy_floor_ok takes any floor below), so it's a type check in three places, not a new mover.
 - **Holds off:** inside about 12 units with a clear shot it stops closing and sidesteps left or right between shots, like the Scrag's hold bubble. It doesn't back off.
 - **Dies over a gap:** it falls to whatever floor is below, as the Scrag does, landing on the last death frame. Enemies drop no loot in this build, so nothing is lost down a pit.
 - **Rooms:** it suits the fight rooms between Cinder's machines. A moth over a pit can only be shot, never reached, which is the point of it. Put cover on the near side.
@@ -372,13 +370,13 @@ This is close to free. A jump already locks your heading and carries you at walk
 
 The acts are the order the gear suggests, not a sequence the contracts enforce.
 
-```text
-ACT 1   Perihelion -> Syzygy Rock                     find mining charges
-ACT 2   Verdan, then Tarn and Zuzax                   find boost (Verdan), vacsuit (Tarn)
-ACT 3   Relay Nine, Breakers, Tilt   any order        find hack squid (Tilt)
-ACT 4   Cinder -> Hulk Penitent                       everything
-ACT 5   Port Aphelion                                 pay or shoot
-```
+| Act | Route | What it's for |
+| :--- | :--- | :--- |
+| 1 | Perihelion -> Syzygy Rock | Find mining charges |
+| 2 | Verdan, then Tarn and Zuzax | Find boost (Verdan), vacsuit (Tarn) |
+| 3 | Relay Nine, Breakers, Tilt, in any order | Find hack squid (Tilt) |
+| 4 | Cinder -> Hulk Penitent | Needs everything |
+| 5 | Port Aphelion | Pay or shoot |
 
 | Map | Needs, to reach its leader | Gives | Optional areas need |
 | :--- | :--- | :--- | :--- |
@@ -399,7 +397,7 @@ Each item in bold is needed on the map where you find it, soon after you find it
 **Gear is what gates the game, not contracts.** Contracts arrive slowly, but in no fixed order: nothing waits for one particular contract to be finished.
 
 - **Closing:** a contract closes when **every** target on its map is scanned, then leaves the list. The rig says "contract closed". So Deepcut stays open until you come back with the boost for Yan Koss.
-- **Offering:** each contract has a number in `bounties.csv` (6th column): how many targets, on any map, you must have scanned before it's listed. 0 = from the start. At least two must be 0.
+- **Offering:** each contract has a number in bounties.csv (6th column): how many targets, on any map, you must have scanned before it's listed. 0 = from the start. At least two must be 0.
 - The list scrolls when it's longer than the screen. So does the shop.
 - One contract per map.
 
@@ -417,7 +415,7 @@ The 6 is a placeholder, and so is which three come first. [proposed] Kyllin's Ba
 | Perihelion: Storage → airlock → outside the hull | Armor today; add a safe | Vacsuit |
 | Perihelion: the "Access denied" doors | Customs lockup and a story line | Squid ("not on station please!") |
 | Syzygy: Blind Raise → Lost Vein → Old Magazine | Soulsphere, blue armor, Yan Koss (159) | Boost. **[built]**: the ledge is 10 up, the jump clears 7.7 |
-| Syzygy: Glory Hole | Swap its health for a safe, use a `Crack` door | Charges |
+| Syzygy: Glory Hole | Swap its health for a safe, use a Crack door | Charges |
 | Verdan: crashed pod | Safe | Squid |
 | Zuzax: Sky Roost | Two bit safes | Boost. **Check this one**: the ledge is 8 up and the jump clears 8.1, so it may be reachable without. Raise it 2. |
 | Every terminal | Cash | Squid |
@@ -601,7 +599,7 @@ Numbers are placeholders until there are maps to play. [agreed] What to balance 
 
 **Bits are for paying off the debt, in instalments.** [agreed] Everything else is small change: the rig, the docking fee, recharges. No upgrades to buy. How it works is proposed:
 
-- One row at the top of every shop: `pay debt`, with the **balance left** where other items show a price. Fire pays 250, or whatever you have if it's less.
+- One row at the top of every shop: "pay debt", with the **balance left** where other items show a price. Fire pays 250, or whatever you have if it's less.
 - The balance is on screen every time you use a terminal, so the goal is always in front of you, going down.
 - Payments are optional and never late. No interest: it could make the game unwinnable.
 - Each quarter paid brings a line from the creditors, warmer each time. *"Payment received. Your kneecaps thank you."* → *"You are now a Valued Debtor."* → *"We have named a chair after you."* → *"Final payment must be made in person. Port Aphelion. Dress nicely."*
@@ -634,13 +632,13 @@ In order. The first two unblock everything else.
    - **Dying puts you back to how things were when you landed**: the map, bits, contracts, shopping and star chart. HP and armour reset as before. [proposed, built that way]
    - Quicksave writes the records that changed since the last save, then the current state. They take the last 102 sectors of the disk.
    - Still to add when it exists: terminal hacked (1 bit a map).
-2. ~~Contracts must close.~~ Built 2026-12-14. `bounty_done` (mask) and `scan_n` (targets scanned) decide which contracts are listed. Both are saved, and dying puts them back like the rest.
+2. ~~Contracts must close.~~ Built 2026-12-14. bounty_done (mask) and scan_n (targets scanned) decide which contracts are listed. Both are saved, and dying puts them back like the rest.
 3. ~~Scanner beep.~~ Built.
 4. **Directory search a sector at a time**, before the 32nd file. There are 23 now.
 5. **Debt row at the top of the shop**, and found items sharing the shop's owned bits. Scrolling is built.
 6. **Terminal text out of segment E**, before the fifth or sixth contract.
 7. **More than 4 enemy types**, and the Doom three replaced.
-8. **Mining charges**: place, explode (the `rkt_*` explosion was kept for this), open a `Crack` door.
+8. **Mining charges**: place, explode (the explosion code starting with rkt_ was kept for this), open a Crack door.
 9. **Ice.**
 10. **Airlocks, the permanent vacsuit, breathing, suited enemies.**
 11. **Hack squid**: doors, then terminals, then machinery.
@@ -685,7 +683,7 @@ Every step after 5 makes a complete game bigger, so it can stop anywhere. Until 
 - Mining charges are in.
 - Airlocks need the suit. Breathing instead of music outside.
 - Imp, Pinky and Baron are replaced.
-- Two endings. No `end_level`.
+- Two endings. No end_level.
 - The dead stay where they fell and can be scanned at any time.
 - The scanner beeps when a body in the room needs scanning.
 - Bits are for paying off the debt, in instalments.

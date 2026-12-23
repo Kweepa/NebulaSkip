@@ -38,6 +38,11 @@ meta_scratch	!byte 0
 ; Stand variants: slot*SV_MAX + variant. Variant 0 is the plain stand clip.
 enemy_sv_start	!byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 enemy_sv_len	!byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+enemy_melee_start	!byte 0, 0
+enemy_melee_len	!byte 0, 0
+enemy_melee_frame	!byte 0, 0
+enemy_sph_v	!byte 0, 0, 0, 0
+enemy_sph_r	!byte 0, 0, 0, 0
 
 enemy_data_end = *
 !if enemy_data_end > ENEMY_DATA_LIMIT {

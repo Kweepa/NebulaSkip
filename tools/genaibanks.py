@@ -17,6 +17,7 @@ HEADER_SIZE = 15
 NO_ENTRY = 0xFFFF
 ENEMY_BANK_MAX = 8192
 SKEL_PFX = 4  # size.w, nv, ne; one baked batch follows
+MESH_MIN_VERTS = 2
 MESH_MAX_VERTS = 16
 MESH_MAX_EDGES = 32
 
@@ -45,12 +46,12 @@ def load_module(dos: str) -> tuple[bytes, list[int], list[int], int]:
 
 
 def resident_batch(pose: bytes) -> bool:
-    """One batch of 12..16 slots. The resident rotator draws it."""
+    """One batch of 2..16 slots. The resident rotator draws it."""
     if len(pose) < SKEL_PFX + 2:
         return False
     nslot = pose[SKEL_PFX]
     nedge = pose[SKEL_PFX + 1]
-    if nslot < 12 or nslot > MESH_MAX_VERTS or not 1 <= nedge <= MESH_MAX_EDGES:
+    if nslot < MESH_MIN_VERTS or nslot > MESH_MAX_VERTS or not 1 <= nedge <= MESH_MAX_EDGES:
         return False
     end = SKEL_PFX + 2 + nslot + nedge * 2
     return end < len(pose) and pose[end] == 0

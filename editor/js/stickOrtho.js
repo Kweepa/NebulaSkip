@@ -512,6 +512,20 @@ export class StickOrtho {
       ctx.lineTo(sb.x, sb.y);
       ctx.stroke();
     }
+    for (const sp of e.spheres || []) {
+      const v = verts[sp.vert];
+      if (!v) continue;
+      const p = this.#toScreen(v);
+      const rad = sp.r * this.px;
+      if (rad < 0.5 || rad > 4 * Math.max(w, h)) continue;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(224, 138, 62, 0.07)";
+      ctx.fill();
+      ctx.strokeStyle = selected.has(sp.vert) ? "#d4a017" : "#e08a3e";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     for (let i = 0; i < verts.length; i++) {
       const p = this.#toScreen(verts[i]);
       ctx.fillStyle = selected.has(i) ? "#fc6" : "#eee";

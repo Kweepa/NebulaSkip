@@ -2083,6 +2083,7 @@ body.font-dragging * {
         <ul id="enemy-list" class="object-list"></ul>
         <div class="toolbar-actions mdl-overlay-row">
           <button type="button" id="btn-mdl-overlay" class="toggle active">Ref sprite</button>
+          <button type="button" id="btn-mesh-overlay" class="toggle active" title="Reference mesh in the perspective view (pick it under References)">Ref mesh</button>
           <button type="button" id="btn-side-right" class="toggle active" title="Side view: on = right view, off = left view (mirrors the axis and the sprite)">Right view</button>
           <button type="button" id="btn-collision-overlay" class="toggle active" title="Player-vs-enemy block volume (ENEMY_BLOCK_R x ENEMY_CULL_H)">Collision</button>
         </div>
@@ -4732,6 +4733,30 @@ const DOOM_SPRITE_PREFIX = {
 };
 const WEAPON_VERT = 12;
 
+/** Doom sprite set (4-letter lump prefix) drawn behind the ortho panes: the enemy's pick, else the type default. */
+function spritePrefixFor(e) {
+  return e?.spriteRef || DOOM_SPRITE_PREFIX[e?.name] || null;
+}
+
+function clampSpriteRef(s) {
+  const t = String(s || "").trim().toUpperCase();
+  return /^[A-Z0-9]{4}$/.test(t) ? t : null;
+}
+
+/** Reference mesh: a pak .mdl path (progs/soldier.mdl) or a project FBX (ref/fbx/run.fbx). Null otherwise. */
+function clampMeshRef(s) {
+  const raw = String(s || "").trim().replace(/\\/g, "/");
+  if (raw.length > 96) return null;
+  if (raw.toLowerCase().endsWith(".mdl")) return raw.toLowerCase();
+  if (raw.toLowerCase().endsWith(".fbx") && raw.startsWith("ref/fbx/") && !raw.includes("..")) return raw;
+  return null;
+}
+
+function clampMeshAnim(s) {
+  const t = String(s || "").trim();
+  return t && t.length <= 64 ? t : null;
+}
+
 /** Game muzzle reads batch slot 12. Export parks this vertex there. */
 function clampWeaponVert(n, nv) {
   const count = Math.max(0, nv | 0);
@@ -4744,7 +4769,8 @@ function clampWeaponVert(n, nv) {
 const VERT_MIN = -128;
 const VERT_MAX = 127;
 const SKEL_VERT_MAX = 509;
-const DEFAULT_MDL_SCALE = 0.7;
+/** MDL units -> stick quarter units. 0.175 = the old whole-unit 0.7, so packed bytes are unchanged. */
+const DEFAULT_MDL_SCALE = 0.175;
 const OLD_DEFAULT_MDL_SCALE = 0.57;
 const ANIM_ORBIT_DIST_MIN = 4;
 const ANIM_ORBIT_DIST_MAX = 400;
@@ -4786,8 +4812,8 @@ function parseEnemyCues(raw) {
 
 function clampMdlScale(n) {
   const v = Number(n);
-  if (!Number.isFinite(v)) return DEFAULT_MDL_SCALE;
-  return Math.max(0.1, Math.min(2, v));
+  if (!Number.isFinite(v) || v <= 0) return DEFAULT_MDL_SCALE;
+  return Math.max(0.001, Math.min(50, v));
 }
 
 /**
@@ -5594,6 +5620,10 @@ const ITEM_MAX_SPHERES = 2;
 /** Radius in units, quarter-unit steps, packed byte round(r*4) in 1..127. */
 const ITEM_SPHERE_R_MIN = 1 / ITEM_POS_Q;
 const ITEM_SPHERE_R_MAX = 127 / ITEM_POS_Q;
+/** Enemy spheres: up to two screen circles per enemy type (attached to a vertex + radius in anim units). */
+const ENEMY_MAX_SPHERES = 2;
+const ENEMY_SPHERE_R_MIN = ITEM_SPHERE_R_MIN;
+const ENEMY_SPHERE_R_MAX = ITEM_SPHERE_R_MAX;
 /** Game camera focal length (mem.asm FOCAL) and the persp88 radius cap (PERSP_MAX), screen px in the 192x128 view. */
 const SPHERE_FOCAL = 100;
 const SPHERE_PERSP_MAX = 80;
@@ -6081,6 +6111,29 @@ function parseItemSpheres(raw) {
       y: clampItemCoord(Number(s.y) || 0),
       z: clampItemCoord(Number(s.z) || 0),
       r: clampItemSphereR(s.r),
+    });
+  }
+  return out;
+}
+
+function clampEnemySphereR(n) {
+  const q = Math.round(Number(n) * SPRITE_POS_Q) / SPRITE_POS_Q;
+  if (!Number.isFinite(q) || q < ENEMY_SPHERE_R_MIN) return ENEMY_SPHERE_R_MIN;
+  return Math.min(q, ENEMY_SPHERE_R_MAX);
+}
+
+/** Up to ENEMY_MAX_SPHERES {vert, r}: vertex index in 0..nv-1, r in anim units (quarter steps). Mirror of parse_spheres in tools/genenemies.py. */
+function parseEnemySpheres(raw, nv) {
+  const count = Math.max(0, nv | 0);
+  const out = [];
+  for (const s of Array.isArray(raw) ? raw : []) {
+    if (!s || typeof s !== "object" || out.length >= ENEMY_MAX_SPHERES) continue;
+    const vert = Number(s.vert);
+    if (!Number.isInteger(vert) || vert < 0 || vert >= count) continue;
+    if (!(Math.round(Number(s.r) * SPRITE_POS_Q) > 0)) continue;
+    out.push({
+      vert,
+      r: clampEnemySphereR(s.r),
     });
   }
   return out;
@@ -6697,14 +6750,17 @@ function clampSkelVert(n) {
   return Math.max(-SKEL_VERT_MAX, Math.min(SKEL_VERT_MAX, v));
 }
 
+/**
+ * Every enemy stick uses quarter units: the packed pose byte is round(v*4), read as-is by the game.
+ */
 function vertLimitFor(enemy) {
-  if (enemyHasSprites(enemy)) return VERT_MAX / SPRITE_POS_Q;
+  if (enemy) return VERT_MAX / SPRITE_POS_Q;
   return enemy?.customSkeleton ? SKEL_VERT_MAX : VERT_MAX;
 }
 
 function clampVertFor(enemy) {
-  if (enemyHasSprites(enemy)) return clampSpriteVert;
-  return enemy?.customSkeleton ? clampSkelVert : clampVert;
+  if (enemy) return clampSpriteVert;
+  return clampVert;
 }
 
 function aabbEnd(box) {
@@ -7495,6 +7551,18 @@ function enemyPlacementWorldVerts(obj, template, now = performance.now(), doc = 
   });
 }
 
+/** World-space spheres for a placed enemy/spawn figure, matching enemyPlacementWorldVerts scale. */
+function enemyPlacementWorldSpheres(tmpl, verts) {
+  if (!tmpl?.spheres?.length || !verts?.length) return [];
+  const s = LAYOUT_ENEMY_SCALE;
+  const out = [];
+  for (const sp of tmpl.spheres) {
+    const v = verts[sp.vert];
+    if (v) out.push({ x: v.x, y: v.y, z: v.z, r: sp.r * s });
+  }
+  return out;
+}
+
 function findEnemyTemplate(doc, name) {
   return (doc.enemies || []).find((e) => e.name === name) || doc.enemies?.[0] || null;
 }
@@ -7711,7 +7779,7 @@ const ROLE_CLIPS = {
     alert: ["stand"],
     run: ["walk"],
     walk: ["walk"],
-    attack: ["attack"],
+    attack: ["attack", "melee"],
   },
   Skate: {
     stand: ["stand"],
@@ -8795,6 +8863,8 @@ function parseClipMeta(raw) {
     const clip = { name, start: c?.start | 0, len: Math.max(1, c?.len | 0) };
     if (Array.isArray(c?.sprites)) clip.sprites = c.sprites.map((s) => String(s || "A").slice(0, 1));
     if (c?.standVar) clip.standVar = true;
+    const meshAnim = clampMeshAnim(c?.meshAnim);
+    if (meshAnim) clip.meshAnim = meshAnim;
     const sound = parseClipSound(c?.sound);
     if (sound) {
       clip.sound = sound;
@@ -8815,6 +8885,7 @@ function persistClip(c) {
     out.sprites = c.sprites.map((s) => String(s || "A").slice(0, 1));
   }
   if (c.standVar) out.standVar = true;
+  if (c.meshAnim) out.meshAnim = c.meshAnim;
   if (c.sound) {
     out.sound = c.sound;
     out.soundFrame = c.soundFrame | 0;
@@ -9476,10 +9547,17 @@ function normalizeDocument(raw) {
       enemy.cues = parseEnemyCues(e.cues);
       migrateEnemyClipSounds(enemy);
       enemy.weaponVert = clampWeaponVert(e.weaponVert, enemy.verts);
+      const spheres = parseEnemySpheres(e.spheres, enemy.verts);
+      if (spheres.length) enemy.spheres = spheres;
       enemy.hp = clampEnemyHp(e.hp, enemy.name);
       enemy.painChance = clampEnemyPainChance(e.painChance, enemy.name);
       enemy.blockR = clampEnemyBlockR(e.blockR);
       if (typeof e.ghostItem === "string" && e.ghostItem) enemy.ghostItem = e.ghostItem;
+      const spriteRef = clampSpriteRef(e.spriteRef);
+      if (spriteRef) enemy.spriteRef = spriteRef;
+      const meshRef = clampMeshRef(e.meshRef);
+      if (meshRef) enemy.meshRef = meshRef;
+      if (e.meshScale != null) enemy.meshScale = clampMdlScale(e.meshScale);
       const exportClips = normalizeExportClips(e.exportClips);
       if (exportClips) enemy.exportClips = exportClips;
       doc.enemies.push(enemy);
@@ -9554,7 +9632,7 @@ function boneTree(lines, n) {
 /** clampVertFor, but rounding to the nearest grid step instead of truncating. */
 function snapVertFor(enemy) {
   const clamp = clampVertFor(enemy);
-  return enemyHasSprites(enemy) ? clamp : (n) => clamp(Math.round(n));
+  return enemy ? clamp : (n) => clamp(Math.round(n));
 }
 
 function vlen(x, y, z) {
@@ -11230,6 +11308,38 @@ async function readProjectBytes(relPath) {
   return (await fh.getFile()).arrayBuffer();
 }
 
+/** Write bytes to a path under the open NebulaSkip folder, creating folders. False when no folder is open. */
+async function writeProjectBytes(relPath, bytes) {
+  if (!projectDirHandle) return false;
+  if (!(await ensurePermission(projectDirHandle, "readwrite"))) {
+    throw new Error("No write permission for the NebulaSkip folder");
+  }
+  const parts = relPath.split("/");
+  let dir = projectDirHandle;
+  for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i], { create: true });
+  const fh = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+  const w = await fh.createWritable();
+  await w.write(bytes);
+  await w.close();
+  return true;
+}
+
+/** Paths (relDir/name) of the files in a folder under the open project with the given extension, sorted. */
+async function listProjectFiles(relDir, ext) {
+  if (!projectDirHandle) return [];
+  let dir = projectDirHandle;
+  try {
+    for (const part of relDir.split("/")) dir = await dir.getDirectoryHandle(part);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === "file" && name.toLowerCase().endsWith(ext)) out.push(`${relDir}/${name}`);
+  }
+  return out.sort();
+}
+
 async function readRepoFile(dirHandle, name) {
   if (!(await ensurePermission(dirHandle, "read"))) {
     throw new Error("No read permission for the repo folder");
@@ -11610,7 +11720,7 @@ function decodeConverted(mdl, frameIndex) {
 function mdlEditorVerts(mdl, frameIndex, scale) {
   const raw = decodeConverted(mdl, frameIndex);
   const n = Number(scale);
-  const s = Number.isFinite(n) ? Math.max(0.1, Math.min(2, n)) : 0.7;
+  const s = Number.isFinite(n) ? Math.max(0.02, Math.min(2, n)) : 0.175;
   return raw.map((v) => ({ x: v.x * s, y: (v.y + HULL_FLOOR) * s, z: v.z * s }));
 }
 
@@ -11680,6 +11790,407 @@ function loadEnemyMdls(lumps) {
     }
   }
   return { models, missing };
+}
+
+
+// ---- js/fbx.js ----
+/**
+ * Minimal binary FBX reader for animation references: bone hierarchy + takes, no meshes or skinning.
+ * parseFbx(buffer) -> { bones: [{ name, parent }], takes: [{ name, t0, t1, fps }], sample(take, t) }
+ * sample returns each bone's world position in editor axes (+Y up, +Z forward), in file units.
+ * Compressed arrays are inflated with the browser's DecompressionStream, so this is async.
+ */
+
+const KTIME_PER_SEC = 46186158000;
+const MAGIC = "Kaydara FBX Binary  \0";
+
+// ---- binary node tree ----
+
+function readNodes(buf) {
+  const dv = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  for (let i = 0; i < MAGIC.length; i++) {
+    if (u8[i] !== MAGIC.charCodeAt(i)) {
+      const head = new TextDecoder().decode(u8.subarray(0, 64));
+      if (/FBX|Kaydara|FBXHeaderExtension/.test(head)) throw new Error("ASCII FBX is not supported; export as binary");
+      throw new Error("Not an FBX file");
+    }
+  }
+  const version = dv.getUint32(23, true);
+  const wide = version >= 7500;
+  const dec = new TextDecoder();
+
+  function readProp(p) {
+    const t = String.fromCharCode(u8[p]);
+    p++;
+    switch (t) {
+      case "Y":
+        return [dv.getInt16(p, true), p + 2];
+      case "C":
+        return [u8[p] !== 0, p + 1];
+      case "I":
+        return [dv.getInt32(p, true), p + 4];
+      case "F":
+        return [dv.getFloat32(p, true), p + 4];
+      case "D":
+        return [dv.getFloat64(p, true), p + 8];
+      case "L":
+        return [dv.getBigInt64(p, true), p + 8];
+      case "S":
+      case "R": {
+        const len = dv.getUint32(p, true);
+        const bytes = u8.subarray(p + 4, p + 4 + len);
+        return [t === "S" ? dec.decode(bytes) : bytes, p + 4 + len];
+      }
+      case "f":
+      case "d":
+      case "l":
+      case "i":
+      case "b": {
+        const count = dv.getUint32(p, true);
+        const enc = dv.getUint32(p + 4, true);
+        const clen = dv.getUint32(p + 8, true);
+        const bytes = u8.subarray(p + 12, p + 12 + clen);
+        return [{ array: t, count, enc, bytes }, p + 12 + clen];
+      }
+      default:
+        throw new Error(`FBX: unknown property type ${t} at ${p - 1}`);
+    }
+  }
+
+  function readNode(p) {
+    const end = wide ? Number(dv.getBigUint64(p, true)) : dv.getUint32(p, true);
+    const nprops = wide ? Number(dv.getBigUint64(p + 8, true)) : dv.getUint32(p + 4, true);
+    const hdr = wide ? 24 : 12;
+    const nameLen = u8[p + hdr];
+    if (end === 0) return [null, p + hdr + 1];
+    const name = dec.decode(u8.subarray(p + hdr + 1, p + hdr + 1 + nameLen));
+    let q = p + hdr + 1 + nameLen;
+    const props = [];
+    for (let i = 0; i < nprops; i++) {
+      const [v, nq] = readProp(q);
+      props.push(v);
+      q = nq;
+    }
+    const children = [];
+    while (q < end) {
+      const [child, nq] = readNode(q);
+      q = nq;
+      if (!child) break;
+      children.push(child);
+    }
+    return [{ name, props, children }, end];
+  }
+
+  const top = [];
+  let p = 27;
+  while (p < buf.byteLength - 13) {
+    const [node, np] = readNode(p);
+    if (!node) break;
+    top.push(node);
+    p = np;
+  }
+  return top;
+}
+
+async function inflate(bytes) {
+  const ds = new DecompressionStream("deflate");
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function arrayValues(prop) {
+  if (!prop?.array) return [];
+  const raw = prop.enc === 1 ? await inflate(prop.bytes) : prop.bytes;
+  const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+  switch (prop.array) {
+    case "f":
+      return Array.from(new Float32Array(ab, 0, prop.count));
+    case "d":
+      return Array.from(new Float64Array(ab, 0, prop.count));
+    case "i":
+      return Array.from(new Int32Array(ab, 0, prop.count));
+    case "l":
+      return Array.from(new BigInt64Array(ab, 0, prop.count), Number);
+    case "b":
+      return Array.from(new Uint8Array(ab, 0, prop.count), (b) => b !== 0);
+    default:
+      return [];
+  }
+}
+
+const child = (node, name) => node?.children.find((c) => c.name === name) || null;
+const kids = (node, name) => (node?.children || []).filter((c) => c.name === name);
+const objName = (s) => String(s || "").split("\0\x01")[0].replace(/^.*::/, "");
+
+/** Properties70 P records -> { name: [values...] } */
+function props70(node) {
+  const out = {};
+  for (const p of kids(child(node, "Properties70"), "P")) out[p.props[0]] = p.props.slice(4);
+  return out;
+}
+
+// ---- 4x4 column-major math ----
+
+function mat() {
+  return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+}
+
+function mul(a, b) {
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      o[c * 4 + r] =
+        a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+  }
+  return o;
+}
+
+function trans(v) {
+  const m = mat();
+  m[12] = v[0];
+  m[13] = v[1];
+  m[14] = v[2];
+  return m;
+}
+
+function scaleM(v) {
+  const m = mat();
+  m[0] = v[0];
+  m[5] = v[1];
+  m[10] = v[2];
+  return m;
+}
+
+function rotAxis(axis, deg) {
+  const r = (deg * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  const m = mat();
+  if (axis === 0) {
+    m[5] = c;
+    m[6] = s;
+    m[9] = -s;
+    m[10] = c;
+  } else if (axis === 1) {
+    m[0] = c;
+    m[2] = -s;
+    m[8] = s;
+    m[10] = c;
+  } else {
+    m[0] = c;
+    m[1] = s;
+    m[4] = -s;
+    m[5] = c;
+  }
+  return m;
+}
+
+// FBX RotationOrder 0..5 = XYZ XZY YZX YXZ ZXY ZYX; "XYZ" applies X first, so M = Rz*Ry*Rx.
+const ORDERS = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 2, 0],
+  [1, 0, 2],
+  [2, 0, 1],
+  [2, 1, 0],
+];
+
+function euler(v, order = 0) {
+  let m = mat();
+  for (const a of ORDERS[order] || ORDERS[0]) m = mul(rotAxis(a, v[a]), m);
+  return m;
+}
+
+function inv3(v) {
+  return [-v[0], -v[1], -v[2]];
+}
+
+/** Inverse of a pure rotation matrix (transpose of the 3x3). */
+function rotInv(m) {
+  return [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, 0, 0, 0, 1];
+}
+
+// ---- curves ----
+
+function evalCurve(curve, kt) {
+  const { times, values } = curve;
+  if (!times.length) return curve.def;
+  if (kt <= times[0]) return values[0];
+  const n = times.length - 1;
+  if (kt >= times[n]) return values[n];
+  let lo = 0;
+  let hi = n;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] <= kt) lo = mid;
+    else hi = mid;
+  }
+  const u = (kt - times[lo]) / (times[hi] - times[lo] || 1);
+  return values[lo] + (values[hi] - values[lo]) * u;
+}
+
+const TIME_MODE_FPS = { 1: 120, 2: 100, 3: 60, 4: 50, 5: 48, 6: 30, 7: 30, 8: 30, 9: 29.97, 10: 25, 11: 24, 13: 96, 14: 72, 15: 59.94 };
+
+async function parseFbx(buffer) {
+  const top = readNodes(buffer);
+  const objects = top.find((n) => n.name === "Objects");
+  const conns = top.find((n) => n.name === "Connections");
+  if (!objects) throw new Error("FBX has no Objects");
+  const gs = props70(top.find((n) => n.name === "GlobalSettings"));
+  const upAxis = gs.UpAxis?.[0] ?? 1;
+  const upSign = gs.UpAxisSign?.[0] ?? 1;
+  const fps = gs.TimeMode?.[0] === 14 && gs.CustomFrameRate?.[0] > 0 ? gs.CustomFrameRate[0] : TIME_MODE_FPS[gs.TimeMode?.[0]] || 30;
+
+  const byId = new Map();
+  for (const o of objects.children) {
+    const id = o.props[0];
+    if (typeof id === "bigint") byId.set(id.toString(), o);
+  }
+  const parentOf = new Map(); // child id -> [{ parent, prop }]
+  const childrenOf = new Map(); // parent id -> [{ child, prop }]
+  for (const c of kids(conns, "C")) {
+    const ch = String(c.props[1]);
+    const pa = String(c.props[2]);
+    const prop = c.props[3] || null;
+    if (!parentOf.has(ch)) parentOf.set(ch, []);
+    parentOf.get(ch).push({ parent: pa, prop });
+    if (!childrenOf.has(pa)) childrenOf.set(pa, []);
+    childrenOf.get(pa).push({ child: ch, prop });
+  }
+
+  // Bones: every Model that is not a mesh/camera/light.
+  const SKIP = new Set(["Mesh", "Camera", "Light", "CameraSwitcher"]);
+  const models = [];
+  for (const [id, o] of byId) {
+    if (o.name !== "Model") continue;
+    if (SKIP.has(o.props[2])) continue;
+    models.push(id);
+  }
+  const modelSet = new Set(models);
+  const parentModel = (id) => {
+    for (const { parent, prop } of parentOf.get(id) || []) if (!prop && modelSet.has(parent)) return parent;
+    return null;
+  };
+  // Root-first order so a parent's world matrix exists before its children.
+  const order = [];
+  const seen = new Set();
+  const visit = (id) => {
+    if (seen.has(id)) return;
+    const p = parentModel(id);
+    if (p) visit(p);
+    seen.add(id);
+    order.push(id);
+  };
+  models.forEach(visit);
+  const index = new Map(order.map((id, i) => [id, i]));
+  const bones = order.map((id) => {
+    const p = parentModel(id);
+    return { name: objName(byId.get(id).props[1]), parent: p ? index.get(p) : -1 };
+  });
+
+  const base = order.map((id) => {
+    const p = props70(byId.get(id));
+    const v3 = (k, d = [0, 0, 0]) => (p[k] ? [Number(p[k][0]), Number(p[k][1]), Number(p[k][2])] : d);
+    return {
+      T: v3("Lcl Translation"),
+      R: v3("Lcl Rotation"),
+      S: v3("Lcl Scaling", [1, 1, 1]),
+      pre: v3("PreRotation"),
+      post: v3("PostRotation"),
+      roff: v3("RotationOffset"),
+      rp: v3("RotationPivot"),
+      soff: v3("ScalingOffset"),
+      sp: v3("ScalingPivot"),
+      order: Number(p.RotationOrder?.[0] ?? 0),
+    };
+  });
+
+  // Takes: stack -> layers -> curve nodes -> (model, channel) + curves.
+  const takes = [];
+  for (const [sid, st] of byId) {
+    if (st.name !== "AnimationStack") continue;
+    const sp = props70(st);
+    const channels = []; // { bone, kind: "T"|"R"|"S", curves: [x,y,z] }
+    let tMin = Infinity;
+    let tMax = -Infinity;
+    for (const { child: lid } of childrenOf.get(sid) || []) {
+      if (byId.get(lid)?.name !== "AnimationLayer") continue;
+      for (const { child: cnid } of childrenOf.get(lid) || []) {
+        const cn = byId.get(cnid);
+        if (cn?.name !== "AnimationCurveNode") continue;
+        const target = (parentOf.get(cnid) || []).find((c) => c.prop && index.has(c.parent));
+        if (!target) continue;
+        const kind = { "Lcl Translation": "T", "Lcl Rotation": "R", "Lcl Scaling": "S" }[target.prop];
+        if (!kind) continue;
+        const defs = props70(cn);
+        const curves = [null, null, null];
+        for (const { child: cid, prop } of childrenOf.get(cnid) || []) {
+          const axis = { "d|X": 0, "d|Y": 1, "d|Z": 2 }[prop];
+          const cv = byId.get(cid);
+          if (axis == null || cv?.name !== "AnimationCurve") continue;
+          const times = await arrayValues(child(cv, "KeyTime")?.props[0]);
+          const values = await arrayValues(child(cv, "KeyValueFloat")?.props[0]);
+          if (times.length) {
+            tMin = Math.min(tMin, times[0]);
+            tMax = Math.max(tMax, times[times.length - 1]);
+          }
+          curves[axis] = { times, values, def: Number(defs[prop]?.[0] ?? 0) };
+        }
+        channels.push({ bone: index.get(target.parent), kind, curves });
+      }
+    }
+    const t0s = sp.LocalStart?.[0] != null ? Number(sp.LocalStart[0]) : tMin;
+    const t1s = sp.LocalStop?.[0] != null ? Number(sp.LocalStop[0]) : tMax;
+    const t0 = Number.isFinite(t0s) ? t0s / KTIME_PER_SEC : 0;
+    const t1 = Number.isFinite(t1s) ? t1s / KTIME_PER_SEC : 0;
+    takes.push({ name: objName(st.props[1]) || `Take ${takes.length + 1}`, t0, t1: Math.max(t0, t1), fps, channels });
+  }
+
+  /** File axes -> editor axes (+Y up). Z-up files rotate -90 deg about X. */
+  const toEditor = (x, y, z) => {
+    if (upAxis === 2) return upSign < 0 ? { x, y: -z, z: y } : { x, y: z, z: -y };
+    if (upAxis === 0) return { x: -y, y: x * upSign, z };
+    return upSign < 0 ? { x, y: -y, z: -z } : { x, y, z };
+  };
+
+  function sample(take, t) {
+    const local = base.map((b) => ({ ...b, T: [...b.T], R: [...b.R], S: [...b.S] }));
+    if (take) {
+      const kt = t * KTIME_PER_SEC;
+      for (const ch of take.channels) {
+        const dst = local[ch.bone][ch.kind];
+        ch.curves.forEach((c, a) => {
+          if (c) dst[a] = evalCurve(c, kt);
+        });
+      }
+    }
+    const world = new Array(order.length);
+    const out = new Array(order.length);
+    for (let i = 0; i < order.length; i++) {
+      const b = local[i];
+      const Rpre = euler(b.pre);
+      const Rpost = euler(b.post);
+      let m = trans(b.T);
+      m = mul(m, trans(b.roff));
+      m = mul(m, trans(b.rp));
+      m = mul(m, Rpre);
+      m = mul(m, euler(b.R, b.order));
+      m = mul(m, rotInv(Rpost));
+      m = mul(m, trans(inv3(b.rp)));
+      m = mul(m, trans(b.soff));
+      m = mul(m, trans(b.sp));
+      m = mul(m, scaleM(b.S));
+      m = mul(m, trans(inv3(b.sp)));
+      const p = bones[i].parent;
+      world[i] = p >= 0 ? mul(world[p], m) : m;
+      out[i] = toEditor(world[i][12], world[i][13], world[i][14]);
+    }
+    return out;
+  }
+
+  return { bones, takes: takes.map(({ channels, ...t }) => ({ ...t, channels })), sample, fps };
 }
 
 
@@ -13545,6 +14056,7 @@ class LayoutView {
         for (const [i, j] of tmpl.lines) {
           if (verts[i] && verts[j]) this.#line3(ctx, verts[i], verts[j], cam, w, h);
         }
+        for (const s of enemyPlacementWorldSpheres(tmpl, verts)) this.#sphere3(ctx, s, cam, w, h);
       }
       if (obj.kind === "spawn" && obj.showJump) this.#drawJumpArc(ctx, doc, obj, cam, w, h);
     } else if (obj.kind === "pickup") {
@@ -13647,6 +14159,7 @@ class LayoutView {
             for (const [i, j] of tmpl.lines) {
               if (verts[i] && verts[j]) this.#line3(ctx, verts[i], verts[j], cam, w, h);
             }
+            for (const s of enemyPlacementWorldSpheres(tmpl, verts)) this.#sphere3(ctx, s, cam, w, h);
           }
         } else {
           for (const [i, j] of BOX_EDGES) {
@@ -14393,6 +14906,7 @@ class PreviewView {
         for (const [i, j] of tmpl.lines) {
           if (verts[i] && verts[j]) this.#stroke(ctx, cam, verts[i], verts[j], color);
         }
+        for (const s of enemyPlacementWorldSpheres(tmpl, verts)) this.#sphere(ctx, cam, s, color);
       }
       return;
     }
@@ -15008,7 +15522,11 @@ class CutsceneView {
 
 // ---- js/animView.js ----
 const ANIM_BOX_CLICK = 4;
+const ANIM_RING_HIT = 7;
 const ANIM_ZOOM_K = 0.008;
+const ANIM_SPHERE_COL = "#e08a3e";
+const ANIM_SPHERE_COL_HOT = "#ffb36b";
+const ANIM_SPHERE_COL_SEL = "#d4a017";
 function clampAnimDist(d) {
   return Math.max(ANIM_ORBIT_DIST_MIN, Math.min(ANIM_ORBIT_DIST_MAX, d));
 }
@@ -15023,6 +15541,7 @@ class AnimView {
     this.drag = null;
     this.hover = -1;
     this.hoverLine = -1;
+    this.hoverRing = -1;
     this.hoverGizmo = null;
     this.enabled = false;
     this._ro = new ResizeObserver(() => this.resize());
@@ -15144,6 +15663,19 @@ class AnimView {
       maxx = Math.max(maxx, v.x);
       maxy = Math.max(maxy, v.y);
       maxz = Math.max(maxz, v.z);
+    }
+    if (this.#hasStick()) {
+      const enemy = this.opts.getEnemy();
+      for (const sp of enemy?.spheres || []) {
+        const v = points[sp.vert];
+        if (!v) continue;
+        minx = Math.min(minx, v.x - sp.r);
+        miny = Math.min(miny, v.y - sp.r);
+        minz = Math.min(minz, v.z - sp.r);
+        maxx = Math.max(maxx, v.x + sp.r);
+        maxy = Math.max(maxy, v.y + sp.r);
+        maxz = Math.max(maxz, v.z + sp.r);
+      }
     }
     const box = {
       x: minx,
@@ -15298,6 +15830,37 @@ class AnimView {
     return best;
   }
 
+  #sphereScreen(sp, verts, cam = this.#cam()) {
+    const v = verts?.[sp.vert];
+    if (!v) return null;
+    const w = this.cssW;
+    const h = this.cssH;
+    const pr = projectPoint(v, cam, w, h);
+    if (!pr.ok) return null;
+    const upp = pr.z / (Math.min(w, h) * 0.9);
+    return { sx: pr.sx, sy: pr.sy, z: pr.z, upp, rad: sp.r / upp };
+  }
+
+  #hitSphereRing(mx, my) {
+    if (this.#binding() || !this.#hasStick()) return -1;
+    const enemy = this.opts.getEnemy();
+    const verts = enemy?.frames?.[this.opts.getFrame()];
+    if (!verts || !enemy.spheres?.length) return -1;
+    const cam = this.#cam();
+    let best = -1;
+    let bestD = ANIM_RING_HIT;
+    enemy.spheres.forEach((sp, i) => {
+      const s = this.#sphereScreen(sp, verts, cam);
+      if (!s || s.rad > 4 * Math.max(this.cssW, this.cssH)) return;
+      const d = Math.abs(Math.hypot(mx - s.sx, my - s.sy) - s.rad);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
   zoomBy(factor) {
     this.orbit.dist = clampAnimDist(this.orbit.dist * factor);
     this.opts.onZoomSync?.();
@@ -15403,6 +15966,13 @@ class AnimView {
         this.draw();
         return;
       }
+      const si = this.#hitSphereRing(p.x, p.y);
+      if (si >= 0) {
+        this.drag = { kind: "sphere-r", si, undoStarted: false };
+        this.canvas.setPointerCapture(e.pointerId);
+        this.draw();
+        return;
+      }
     }
     this.drag = { kind: "box", start: p, end: p, additive: e.shiftKey };
     this.canvas.setPointerCapture(e.pointerId);
@@ -15420,6 +15990,8 @@ class AnimView {
           ? hitTranslateGizmo(prim.v, this.#cam(), this.cssW, this.cssH, p.x, p.y)
           : null;
       this.hoverLine = binding || this.hover >= 0 || this.hoverGizmo ? -1 : this.#hitLine(p.x, p.y);
+      this.hoverRing =
+        binding || this.hover >= 0 || this.hoverGizmo || this.hoverLine >= 0 ? -1 : this.#hitSphereRing(p.x, p.y);
       this.draw();
       return;
     }
@@ -15458,6 +16030,25 @@ class AnimView {
     }
     if (this.drag.kind === "box") {
       this.drag.end = p;
+      this.draw();
+      return;
+    }
+    if (this.drag.kind === "sphere-r") {
+      const enemy = this.opts.getEnemy();
+      const verts = enemy?.frames?.[this.opts.getFrame()];
+      const sp = enemy?.spheres?.[this.drag.si];
+      const s = sp && this.#sphereScreen(sp, verts);
+      if (s && s.upp > 0) {
+        const nextR = clampEnemySphereR(Math.hypot(p.x - s.sx, p.y - s.sy) * s.upp);
+        if (nextR !== sp.r) {
+          if (!this.drag.undoStarted) {
+            this.opts.beginUndo?.();
+            this.drag.undoStarted = true;
+          }
+          sp.r = nextR;
+          this.opts.onChange?.();
+        }
+      }
       this.draw();
       return;
     }
@@ -15512,7 +16103,7 @@ class AnimView {
         this.#cam(),
         this.cssW,
         this.cssH,
-        !enemyHasSprites(enemy)
+        false
       );
       if (delta == null) return;
       const clamp = clampVertFor(enemy);
@@ -15534,7 +16125,7 @@ class AnimView {
       const ray = screenRay(p.x, p.y, this.#cam(), this.cssW, this.cssH);
       const hit = intersectPlane(ray.origin, ray.dir, this.drag.grab, this.drag.planeN);
       if (!hit) return;
-      const fine = enemyHasSprites(enemy);
+      const fine = true;
       const raw = (n) => (fine ? n : Math.round(n));
       let dx = raw(hit.point.x - this.drag.grab.x);
       let dy = raw(hit.point.y - this.drag.grab.y);
@@ -15906,6 +16497,26 @@ class AnimView {
         const sel = !binding && selectedLines.includes(li);
         const ho = !binding && li === this.hoverLine;
         this.#strokeSeg(ctx, cam, w, h, verts[i], verts[j], sel ? "#f2d36b" : ho ? "#fff" : "#c8ccd4", sel || ho ? 2.5 : 1.5);
+      });
+
+      (enemy.spheres || []).forEach((sp, i) => {
+        const s = this.#sphereScreen(sp, verts, cam);
+        if (!s || s.rad < 0.5 || s.rad > 4 * Math.max(w, h)) return;
+        const sel = !binding && shown.includes(sp.vert);
+        const hot = !binding && (this.hoverRing === i || (this.drag?.kind === "sphere-r" && this.drag.si === i));
+        const col = hot ? ANIM_SPHERE_COL_HOT : sel ? ANIM_SPHERE_COL_SEL : ANIM_SPHERE_COL;
+        ctx.beginPath();
+        ctx.arc(s.sx, s.sy, s.rad, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(224, 138, 62, 0.07)";
+        ctx.fill();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = hot ? 2.5 : 1.5;
+        ctx.stroke();
+        if (hot) {
+          ctx.fillStyle = col;
+          ctx.font = "11px Segoe UI, sans-serif";
+          ctx.fillText(`r=${sp.r}`, s.sx + s.rad + 4, s.sy - 4);
+        }
       });
 
       verts.forEach((v, i) => {
@@ -19383,7 +19994,7 @@ function loadDoomSprites(buffer) {
       if (name.length < 6) continue;
       byName.set(name, lump);
       const prefix = name.slice(0, 4);
-      if (!letters.has(prefix)) continue;
+      if (!letters.has(prefix)) letters.set(prefix, []);
       const frame = name[4];
       const rotation = name.charCodeAt(5) - 48;
       install(rot, prefix, frame, rotation, false, name);
@@ -19400,6 +20011,12 @@ function loadDoomSprites(buffer) {
   for (const list of letters.values()) list.sort();
   const cache = new Map();
   return { blob, palette, byName, rot, letters, cache };
+}
+
+/** Every sprite prefix in the WAD's S_START..S_END, sorted. */
+function spritePrefixes(pack) {
+  if (!pack) return [];
+  return [...pack.letters.keys()].filter((p) => pack.letters.get(p).length).sort();
 }
 
 function spriteLetters(pack, prefix) {
@@ -19961,6 +20578,20 @@ class StickOrtho {
       ctx.lineTo(sb.x, sb.y);
       ctx.stroke();
     }
+    for (const sp of e.spheres || []) {
+      const v = verts[sp.vert];
+      if (!v) continue;
+      const p = this.#toScreen(v);
+      const rad = sp.r * this.px;
+      if (rad < 0.5 || rad > 4 * Math.max(w, h)) continue;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(224, 138, 62, 0.07)";
+      ctx.fill();
+      ctx.strokeStyle = selected.has(sp.vert) ? "#d4a017" : "#e08a3e";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     for (let i = 0; i < verts.length; i++) {
       const p = this.#toScreen(verts[i]);
       ctx.fillStyle = selected.has(i) ? "#fc6" : "#eee";
@@ -20300,6 +20931,12 @@ let animPlaying = false;
 let animPlayTimer = null;
 let animLoop = false;
 let sharewareModels = {};
+/** Every lump of the opened shareware paks (lowercased path -> ArrayBuffer), for the mesh picker. */
+let pakLumps = null;
+/** Parsed reference meshes by pak path; null marks one that failed to parse. */
+const meshCache = new Map();
+/** Stick joint whose mesh verts are being picked in the perspective view, or -1. */
+let bindJoint = -1;
 let sharewareMissing = [];
 let overlayOn = true;
 let refSpriteOn = true;
@@ -20554,7 +21191,8 @@ const animView = new AnimView(document.getElementById("view-canvas"), {
   getMeshOverlay: () => {
     if (!overlayOn) return null;
     const e = doc.enemies[enemyIndex];
-    if (!e || enemyHasSprites(e)) return null;
+    if (e && enemyHasSprites(e)) return refMeshOverlay(e);
+    if (!e) return null;
     const mdl = sharewareModels[e.name];
     if (!mdl) return null;
     const timeline = getTimeline(e);
@@ -20578,17 +21216,472 @@ const animView = new AnimView(document.getElementById("view-canvas"), {
     };
   },
   onSelectMeshVert: (i, additive) => {
-    if (pendingBind) stageMeshBind([i], additive);
+    if (bindJoint >= 0) bindJointVerts([i], additive);
+    else if (pendingBind) stageMeshBind([i], additive);
   },
   onSelectMeshVerts: (indices, additive) => {
-    if (pendingBind) stageMeshBind(indices, additive);
+    if (bindJoint >= 0) bindJointVerts(indices, additive);
+    else if (pendingBind) stageMeshBind(indices, additive);
   },
 });
+
+// ---- Reference source: a pak .mdl or a project FBX (ref/fbx/), picked per enemy ----
+
+/** FBX files under ref/fbx in the open project (refreshed on project open and after an import). */
+let fbxPaths = [];
+
+async function refreshFbxList() {
+  try {
+    fbxPaths = await listProjectFiles("ref/fbx", ".fbx");
+  } catch (err) {
+    console.warn(err);
+    fbxPaths = [];
+  }
+  for (const k of [...meshCache.keys()]) if (k.startsWith("ref/fbx/")) meshCache.delete(k);
+}
+
+function meshPaths() {
+  if (!pakLumps) return [];
+  return [...pakLumps.keys()].filter((k) => k.endsWith(".mdl")).sort();
+}
+
+/**
+ * Common shape of a reference: count of pickable points, edges between them, named anims, and
+ * pose(anim, u, scale) -> { verts, name } with u in 0..1 across the anim (editor quarter units).
+ */
+function mdlSource(mdl) {
+  return {
+    kind: "mdl",
+    count: mdl.numVerts,
+    edges: mdl.edges,
+    anims: mdl.clips.map((c) => ({ name: c.name, frames: c.frames.length })),
+    pose(anim, u, scale) {
+      const c = anim ? mdl.clips.find((x) => x.name === anim) : null;
+      if (!c?.frames.length) return { verts: mdlEditorVerts(mdl, 0, scale), name: mdl.frames[0]?.name || "frame 0" };
+      const fr = c.frames[Math.min(c.frames.length - 1, Math.floor(u * c.frames.length))];
+      return { verts: mdlEditorVerts(mdl, fr.index, scale), name: fr.name };
+    },
+  };
+}
+
+/** FBX bones as the pickable points; lifted so the lowest bone of the rest pose is on the floor. */
+function fbxSource(fbx) {
+  const rest = fbx.sample(null, 0);
+  const floor = rest.length ? Math.min(...rest.map((p) => p.y)) : 0;
+  const lift = Number.isFinite(floor) ? -floor : 0;
+  const edges = [];
+  fbx.bones.forEach((b, i) => {
+    if (b.parent >= 0) edges.push([b.parent, i]);
+  });
+  return {
+    kind: "fbx",
+    count: fbx.bones.length,
+    edges,
+    boneNames: fbx.bones.map((b) => b.name),
+    anims: fbx.takes.map((t) => ({ name: t.name, frames: Math.max(1, Math.round((t.t1 - t.t0) * t.fps) + 1) })),
+    pose(anim, u, scale) {
+      const t = anim ? fbx.takes.find((x) => x.name === anim) : null;
+      const time = t ? t.t0 + u * (t.t1 - t.t0) : 0;
+      const verts = fbx.sample(t, time).map((p) => ({ x: p.x * scale, y: (p.y + lift) * scale, z: p.z * scale }));
+      return { verts, name: t ? `${t.name} ${Math.round((time - t.t0) * t.fps)}` : "rest pose" };
+    },
+  };
+}
+
+function loadFbxRef(path) {
+  meshCache.set(path, "loading");
+  readProjectBytes(path)
+    .then((buf) => {
+      if (!buf) throw new Error("not found (is the NebulaSkip folder open?)");
+      return parseFbx(buf);
+    })
+    .then((fbx) => {
+      meshCache.set(path, fbxSource(fbx));
+      refreshPanels();
+      animView.draw();
+    })
+    .catch((err) => {
+      meshCache.set(path, null);
+      setStatus(`${path}: ${err.message || err}`, true);
+      refreshPanels();
+    });
+}
+
+/** The enemy's reference source, or null (none picked, not loaded yet, or failed). FBX loads async. */
+function refSourceFor(e) {
+  const path = e?.meshRef;
+  if (!path) return null;
+  if (meshCache.has(path)) {
+    const src = meshCache.get(path);
+    return src && src !== "loading" ? src : null;
+  }
+  if (path.toLowerCase().endsWith(".fbx")) {
+    loadFbxRef(path);
+    return null;
+  }
+  if (!pakLumps) return null;
+  const buf = pakLumps.get(path);
+  let src = null;
+  if (buf) {
+    try {
+      src = mdlSource(parseMdl(buf));
+    } catch (err) {
+      console.warn(`Failed to parse ${path}:`, err);
+    }
+  }
+  meshCache.set(path, src);
+  return src;
+}
+
+function meshScaleFor(e) {
+  return clampMdlScale(e?.meshScale ?? DEFAULT_MDL_SCALE);
+}
+
+/** Reference pose for stick frame fi: the clip's mesh anim spread over the clip, else the rest pose. */
+function meshVertsForFrame(e, fi) {
+  const src = refSourceFor(e);
+  if (!src) return null;
+  const stick = clipForFrame(e.clips, fi);
+  const u = stick ? (fi - (stick.start | 0)) / Math.max(1, stick.len | 0) : 0;
+  return { ...src.pose(stick?.meshAnim || null, u, meshScaleFor(e)), src };
+}
+
+function refMeshOverlay(e) {
+  const hit = meshVertsForFrame(e, animView.opts.getFrame());
+  if (!hit) return null;
+  const rig = e.mdlRig || emptyMdlRig();
+  return {
+    verts: hit.verts,
+    edges: hit.src.edges,
+    binding: false,
+    bindJoint,
+    meshSel: bindJoint >= 0 ? rig.jointVerts[bindJoint] || [] : [],
+    jointVerts: rig.jointVerts,
+    ghost: averageJointPositions(hit.verts, rig.jointVerts),
+    lines: e.lines,
+    frameName: hit.name,
+  };
+}
+
+/** Bind mode: the picked reference points (mesh verts or FBX bones) become joint bindJoint's set (Shift adds). */
+function bindJointVerts(indices, additive) {
+  const e = activeEnemy();
+  const src = refSourceFor(e);
+  if (bindJoint < 0 || !e || !src) return;
+  const rig = ensureEnemyRig(e);
+  pushUndo();
+  const set = new Set(additive ? rig.jointVerts[bindJoint] || [] : []);
+  for (const i of indices) {
+    const n = i | 0;
+    if (n >= 0 && n < src.count) set.add(n);
+  }
+  rig.jointVerts[bindJoint] = [...set].sort((a, b) => a - b);
+  markDirty();
+  persistMdlRigBackup();
+  refreshPanels();
+  animView.draw();
+}
+
+function setBindJoint(j) {
+  bindJoint = j;
+  if (j >= 0) setOverlayOn(true);
+  updateAnimHint();
+  refreshPanels();
+  animView.draw();
+}
+
+/**
+ * Snap: each bound stick vert moves to the centre of its reference points in the frame's
+ * reference pose (grid-rounded). Unbound verts stay. `all` = every frame of the current clip.
+ */
+function snapFramesToMesh(e, all) {
+  const fi0 = animView.opts.getFrame();
+  const stick = clipForFrame(e.clips, fi0);
+  const list = all && stick ? Array.from({ length: stick.len | 0 }, (_, k) => (stick.start | 0) + k) : [fi0];
+  const joints = e.mdlRig?.jointVerts || [];
+  if (!refSourceFor(e)) {
+    setStatus("Pick a reference mesh or FBX first", true);
+    return;
+  }
+  if (!joints.some((l) => l?.length)) {
+    setStatus("Bind some joints to the reference first", true);
+    return;
+  }
+  pushUndo();
+  const snap = snapVertFor(e);
+  let moved = 0;
+  for (const fi of list) {
+    const fr = e.frames[fi];
+    const hit = meshVertsForFrame(e, fi);
+    if (!fr || !hit) continue;
+    averageJointPositions(hit.verts, joints).forEach((p, i) => {
+      if (!p || !fr[i]) return;
+      const x = snap(p.x);
+      const y = snap(p.y);
+      const z = snap(p.z);
+      if (x === fr[i].x && y === fr[i].y && z === fr[i].z) return;
+      fr[i].x = x;
+      fr[i].y = y;
+      fr[i].z = z;
+      moved++;
+    });
+  }
+  markDirty();
+  refreshAll();
+  setStatus(`Snapped ${moved} vert${moved === 1 ? "" : "s"} to the reference in ${list.length} frame${list.length === 1 ? "" : "s"}`);
+}
+
+/** Scale that makes the reference rest pose as tall as stand frame 1. null when either is missing. */
+function fitRefScale(e, src) {
+  const ref = standRefFrame(e);
+  if (!ref || !src) return null;
+  const standH = Math.max(...ref.map((v) => v.y));
+  const ys = src.pose(null, 0, 1).verts.map((v) => v.y);
+  const h = Math.max(...ys) - Math.min(0, Math.min(...ys));
+  return standH > 0 && h > 0 ? clampMdlScale(standH / h) : null;
+}
+
+/** Changing the reference: bindings are point numbers of the old one, so offer to clear them. */
+function setEnemyRef(e, path, src) {
+  const had = (e.mdlRig?.jointVerts || []).some((l) => l?.length);
+  if (had && (e.meshRef || "") !== (path || "") &&
+      !confirm("Joint bindings are point numbers of the old reference. Clear them?")) {
+    return false;
+  }
+  pushUndo();
+  if (path) e.meshRef = path;
+  else delete e.meshRef;
+  if (had) ensureEnemyRig(e).jointVerts = e.mdlRig.jointVerts.map(() => []);
+  const fit = src ? fitRefScale(e, src) : null;
+  if (fit) e.meshScale = fit;
+  bindJoint = -1;
+  markDirty();
+  persistMdlRigBackup();
+  refreshAll();
+  return true;
+}
+
+/** Import FBX: copy the picked file into ref/fbx/, make it this enemy's reference, fit its height. */
+async function importFbxRef(e) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".fbx";
+  const file = await new Promise((resolve) => {
+    input.addEventListener("change", () => resolve(input.files?.[0] || null), { once: true });
+    input.click();
+  });
+  if (!file) return;
+  try {
+    const buf = await file.arrayBuffer();
+    const fbx = await parseFbx(buf);
+    if (!fbx.bones.length) throw new Error("no bones in this FBX");
+    const name = file.name.replace(/[^A-Za-z0-9._@-]+/g, "_");
+    const path = `ref/fbx/${name}`;
+    if (fbxPaths.includes(path) && !confirm(`${path} exists. Replace it?`)) return;
+    if (!(await writeProjectBytes(path, buf))) throw new Error("open the NebulaSkip folder first");
+    await refreshFbxList();
+    const src = fbxSource(fbx);
+    meshCache.set(path, src);
+    if (setEnemyRef(e, path, src)) {
+      setStatus(`Imported ${path}: ${fbx.bones.length} bones, ${fbx.takes.length} take${fbx.takes.length === 1 ? "" : "s"}`);
+    }
+  } catch (err) {
+    setStatus(`FBX import: ${err.message || err}`, true);
+  }
+}
+
+/** References panel: sprite set, mesh or FBX, its anim for the clip, joint binds, snap. */
+function renderEnemyRefs(root, e) {
+  const wrap = document.createElement("section");
+  wrap.className = "doom-source";
+  const h = document.createElement("h2");
+  h.textContent = "References";
+  wrap.appendChild(h);
+
+  const spriteSel = document.createElement("select");
+  spriteSel.title = "Doom sprite set drawn behind the ortho panes";
+  const def = DOOM_SPRITE_PREFIX[e.name] || "";
+  const prefixes = spritePrefixes(doomSprites);
+  const optDef = document.createElement("option");
+  optDef.value = "";
+  optDef.textContent = def ? `Default (${def})` : "None";
+  spriteSel.appendChild(optDef);
+  for (const p of prefixes) {
+    const o = document.createElement("option");
+    o.value = p;
+    o.textContent = p;
+    spriteSel.appendChild(o);
+  }
+  if (e.spriteRef && !prefixes.includes(e.spriteRef)) {
+    const o = document.createElement("option");
+    o.value = e.spriteRef;
+    o.textContent = `${e.spriteRef} (not in WAD)`;
+    spriteSel.appendChild(o);
+  }
+  spriteSel.value = e.spriteRef || "";
+  spriteSel.addEventListener("change", () => {
+    pushUndo();
+    if (spriteSel.value) e.spriteRef = spriteSel.value;
+    else delete e.spriteRef;
+    markDirty();
+    refreshAll();
+  });
+  wrap.appendChild(field("Sprite", spriteSel));
+
+  const meshSel = document.createElement("select");
+  meshSel.title = "Quake mesh (from the shareware paks) or FBX skeleton (ref/fbx) drawn in the perspective view; joints bind to its points";
+  const addOpt = (parent, value, text) => {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = text;
+    parent.appendChild(o);
+  };
+  addOpt(meshSel, "", "None");
+  const paths = meshPaths();
+  const groups = [
+    ["FBX (ref/fbx)", fbxPaths, (p) => p.slice("ref/fbx/".length)],
+    [pakLumps ? "Shareware paks" : "Shareware paks (not open)", paths, (p) => p.replace(/^progs\//, "")],
+  ];
+  for (const [label, list, short] of groups) {
+    if (!list.length) continue;
+    const g = document.createElement("optgroup");
+    g.label = label;
+    for (const p of list) addOpt(g, p, short(p));
+    meshSel.appendChild(g);
+  }
+  if (e.meshRef && !paths.includes(e.meshRef) && !fbxPaths.includes(e.meshRef)) {
+    addOpt(meshSel, e.meshRef, `${e.meshRef} (not found)`);
+  }
+  meshSel.value = e.meshRef || "";
+  meshSel.addEventListener("change", () => {
+    const path = meshSel.value;
+    // An FBX not loaded yet has no source here; Fit sets its scale once it shows.
+    const src = path ? refSourceFor({ meshRef: path }) : null;
+    if (!setEnemyRef(e, path, src)) meshSel.value = e.meshRef || "";
+  });
+  wrap.appendChild(field("Reference", meshSel));
+
+  const imp = document.createElement("button");
+  imp.type = "button";
+  imp.textContent = "Import FBX…";
+  imp.title =
+    "Copy an FBX (binary, with a skeleton and takes) into ref/fbx/ and use it as this enemy's reference. " +
+    "Its bones are the points you bind to; its takes are the anims. The scale is fitted to stand frame 1.";
+  imp.addEventListener("click", () => importFbxRef(e));
+
+  const scale = document.createElement("input");
+  scale.type = "number";
+  scale.step = "any";
+  scale.min = "0.001";
+  scale.max = "50";
+  scale.value = String(meshScaleFor(e));
+  scale.title = "Reference units to stick quarter units (0.175 suits Quake meshes)";
+  scale.addEventListener("change", () => {
+    pushUndo();
+    e.meshScale = clampMdlScale(scale.value);
+    markDirty();
+    refreshAll();
+  });
+  const src = refSourceFor(e);
+  const fitBtn = document.createElement("button");
+  fitBtn.type = "button";
+  fitBtn.textContent = "Fit";
+  fitBtn.title = "Scale the reference so its rest pose is as tall as stand frame 1";
+  fitBtn.disabled = !src || !standRefFrame(e);
+  fitBtn.addEventListener("click", () => {
+    const fit = fitRefScale(e, src);
+    if (!fit) return;
+    pushUndo();
+    e.meshScale = fit;
+    markDirty();
+    refreshAll();
+  });
+  const scaleRow = document.createElement("div");
+  scaleRow.className = "btn-row";
+  scaleRow.append(field("Scale", scale), fitBtn, imp);
+  wrap.appendChild(scaleRow);
+
+  if (e.meshRef && !src) {
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = meshCache.get(e.meshRef) === "loading"
+      ? `Loading ${e.meshRef}…`
+      : e.meshRef.toLowerCase().endsWith(".fbx")
+        ? `${e.meshRef} could not be read`
+        : "Open the shareware folder to load this mesh";
+    wrap.appendChild(note);
+  }
+
+  const stick = clipForFrame(e.clips, animView.opts.getFrame());
+  if (src && stick) {
+    const animSel = document.createElement("select");
+    animSel.title = `Reference animation spread over the ${stick.len} frames of "${stick.name}"`;
+    addOpt(animSel, "", src.kind === "fbx" ? "None (rest pose)" : "None (mesh frame 0)");
+    for (const a of src.anims) addOpt(animSel, a.name, `${a.name} · ${a.frames}`);
+    animSel.value = stick.meshAnim && src.anims.some((a) => a.name === stick.meshAnim) ? stick.meshAnim : "";
+    animSel.addEventListener("change", () => {
+      pushUndo();
+      if (animSel.value) stick.meshAnim = animSel.value;
+      else delete stick.meshAnim;
+      markDirty();
+      refreshAll();
+    });
+    wrap.appendChild(field(`${src.kind === "fbx" ? "Take" : "Mesh anim"} (${stick.name})`, animSel));
+  }
+
+  if (src) {
+    const rig = ensureEnemyRig(e);
+    const what = src.kind === "fbx" ? "bones" : "mesh verts";
+    const list = document.createElement("ul");
+    list.className = "joint-list";
+    const n = stickCount(e);
+    for (let i = 0; i < n; i++) {
+      const li = document.createElement("li");
+      li.className = "joint-row" + (bindJoint === i ? " active" : "");
+      const label = document.createElement("span");
+      label.className = "joint-name";
+      const bound = rig.jointVerts[i] || [];
+      label.classList.toggle("unbound", !bound.length);
+      const names = src.boneNames ? bound.map((k) => src.boneNames[k]).filter(Boolean) : [];
+      label.textContent = !bound.length
+        ? `Vertex ${i}`
+        : names.length && names.length <= 2
+          ? `Vertex ${i} · ${names.map((s) => s.replace(/^.*:/, "")).join(", ")}`
+          : `Vertex ${i} · ${bound.length}`;
+      if (names.length) label.title = names.join(", ");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = bindJoint === i ? "Done" : "Bind";
+      btn.title = `Pick ${what} in the perspective view (click or box, Shift adds). Esc or Done stops.`;
+      if (bindJoint === i) btn.className = "active";
+      btn.addEventListener("click", () => setBindJoint(bindJoint === i ? -1 : i));
+      li.append(label, btn);
+      list.appendChild(li);
+    }
+    wrap.appendChild(list);
+
+    const row = document.createElement("div");
+    row.className = "btn-row";
+    const snapF = document.createElement("button");
+    snapF.type = "button";
+    snapF.textContent = "Snap frame";
+    snapF.title = `Move each bound vertex in this frame to the centre of its ${what}, rounded to the grid. Unbound verts stay.`;
+    snapF.addEventListener("click", () => snapFramesToMesh(e, false));
+    const snapC = document.createElement("button");
+    snapC.type = "button";
+    snapC.textContent = "Snap clip";
+    snapC.title = "Snap frame, for every frame of this clip (each against its own point in the reference anim).";
+    snapC.addEventListener("click", () => snapFramesToMesh(e, true));
+    row.append(snapF, snapC);
+    wrap.appendChild(row);
+  }
+  root.appendChild(wrap);
+}
 
 function orthoSprite(rot) {
   const e = activeEnemy();
   if (!enemyHasSprites(e)) return null;
-  const prefix = DOOM_SPRITE_PREFIX[e.name];
+  const prefix = spritePrefixFor(e);
   const clip = clipForFrame(e.clips, frameIndex);
   const letter = clip?.sprites?.[frameIndex - clip.start];
   if (!prefix || !letter) return null;
@@ -23031,6 +24124,7 @@ function renderEnemyList() {
       selectedVerts = [];
       selectedLines = [];
       pendingBind = null;
+      bindJoint = -1;
       clampFrameIndex(activeEnemy());
       const timeline = getTimeline(activeEnemy());
       if (prevClip) {
@@ -25287,9 +26381,8 @@ function renderInspector() {
     const vi = selectedVerts[0];
     const v = e.frames[stickFrame][vi];
     const clamp = clampVertFor(e);
-    const fine = enemyHasSprites(e);
-    const lim = fine ? VERT_MAX / 4 : vertLimitFor(e);
-    const lo = fine ? VERT_MIN / 4 : -lim;
+    const lim = vertLimitFor(e);
+    const lo = VERT_MIN / 4;
     const setC = (k, val) => {
       pushUndo();
       v[k] = clamp(val);
@@ -25297,9 +26390,9 @@ function renderInspector() {
       refreshAll();
     };
     const xyz = vec3Field(`Vertex ${vi}`, [
-      { axis: "x", value: v.x, onChange: (n) => setC("x", n), min: lo, max: lim, step: enemyHasSprites(e) ? 0.25 : undefined },
-      { axis: "y", value: v.y, onChange: (n) => setC("y", n), min: lo, max: lim, step: enemyHasSprites(e) ? 0.25 : undefined },
-      { axis: "z", value: v.z, onChange: (n) => setC("z", n), min: lo, max: lim, step: enemyHasSprites(e) ? 0.25 : undefined },
+      { axis: "x", value: v.x, onChange: (n) => setC("x", n), min: lo, max: lim, step: 0.25 },
+      { axis: "y", value: v.y, onChange: (n) => setC("y", n), min: lo, max: lim, step: 0.25 },
+      { axis: "z", value: v.z, onChange: (n) => setC("z", n), min: lo, max: lim, step: 0.25 },
     ]);
     xyz.classList.add("vert-xyz");
     root.appendChild(xyz);
@@ -25318,7 +26411,66 @@ function renderInspector() {
     root.appendChild(wbtn);
   }
 
-  if (!enemyHasSprites(e)) renderDoomSource(root, e);
+  if (hasStick) buildEnemySpheres(root, e, nvShow);
+
+  if (enemyHasSprites(e)) renderEnemyRefs(root, e);
+  else renderDoomSource(root, e);
+}
+
+/**
+ * Anim tab: up to ENEMY_MAX_SPHERES screen circles per enemy type, each centred on a vertex so
+ * it follows every frame. Drawn by enemy_spheres (src/item_xf.asm).
+ */
+function buildEnemySpheres(root, e, nv) {
+  const list = e.spheres || [];
+  const h = document.createElement("h3");
+  h.textContent = "Spheres";
+  root.appendChild(h);
+  const edit = (fn) => {
+    pushUndo();
+    const next = (e.spheres || []).map((s) => ({ ...s }));
+    fn(next);
+    const clean = parseEnemySpheres(next, nv);
+    if (clean.length) e.spheres = clean;
+    else delete e.spheres;
+    markDirty();
+    refreshAll();
+  };
+  list.forEach((s, i) => {
+    const sel = document.createElement("select");
+    for (let vi = 0; vi < nv; vi++) {
+      const opt = document.createElement("option");
+      opt.value = String(vi);
+      opt.textContent = `v${vi}`;
+      sel.appendChild(opt);
+    }
+    sel.value = String(s.vert);
+    sel.addEventListener("change", () => edit((a) => (a[i].vert = Number(sel.value))));
+    root.appendChild(field(`Vertex ${i + 1}`, sel));
+    root.appendChild(
+      field(`Radius ${i + 1}`, numInput(s.r, (v) => edit((a) => (a[i].r = v)), ENEMY_SPHERE_R_MIN, ENEMY_SPHERE_R_MAX, 0.25))
+    );
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "danger";
+    rm.textContent = `Remove sphere ${i + 1}`;
+    rm.addEventListener("click", () => edit((a) => a.splice(i, 1)));
+    root.appendChild(rm);
+  });
+  const add = document.createElement("button");
+  add.type = "button";
+  add.textContent = "Add Sphere";
+  add.disabled = list.length >= ENEMY_MAX_SPHERES || nv <= 0;
+  add.title = `Up to ${ENEMY_MAX_SPHERES}; follows the selected vertex across every frame`;
+  add.addEventListener("click", () =>
+    edit((a) => a.push({ vert: selectedVerts.length ? selectedVerts[0] : 0, r: 2 }))
+  );
+  root.appendChild(add);
+  const hint = document.createElement("p");
+  hint.className = "muted";
+  hint.textContent =
+    "Drawn as a circle facing the camera centred on its vertex across all frames. Radius is in anim units, 0.25 steps; drag the circle edge in the 3D view to resize.";
+  root.appendChild(hint);
 }
 
 function poseVertCount(e) {
@@ -25332,7 +26484,7 @@ function poseVertCount(e) {
 }
 
 function spriteChoices(e) {
-  const prefix = DOOM_SPRITE_PREFIX[e?.name];
+  const prefix = spritePrefixFor(e);
   const fromWad = spriteLetters(doomSprites, prefix);
   if (fromWad.length) return fromWad;
   const set = [];
@@ -25579,6 +26731,9 @@ function stickCount(e) {
 
 function animHintText() {
   const e = activeEnemy();
+  if (enemyHasSprites(e) && bindJoint >= 0) {
+    return `Binding vertex ${bindJoint}: click or box-select mesh verts · Shift add · Esc / Done stops · F focus · RMB orbit`;
+  }
   if (enemyHasSprites(e)) {
     const wire = stickWireOn ? "Space hide wireframe" : "Space show wireframe";
     return `Left/front drag the on-screen axes · Ctrl+drag a vert or the axes extrudes new verts + lines · Shift/Alt+drag vert keeps stand bone length (Shift slides, Alt swings) · ${wire} · perspective orbits · V add vert · L add line · M merge to centre · Del delete · Ctrl+C/V selection · Add/Remove frames · [ ] frames`;
@@ -25750,7 +26905,7 @@ function mergeCustomVerts(e) {
   const keep = Math.min(...sel);
   const drop = new Set(sel.filter((i) => i !== keep));
   const snap = snapVertFor(e);
-  const step = enemyHasSprites(e) ? 1 / 4 : 1;
+  const step = 1 / 4;
   for (const fr of e.frames) {
     const pts = sel.map((i) => fr[i]).filter(Boolean);
     if (!pts.length || !fr[keep]) continue;
@@ -25780,6 +26935,11 @@ function mergeCustomVerts(e) {
   e.lines = lines;
   e.verts = nv - drop.size;
   e.weaponVert = remap(e.weaponVert ?? WEAPON_VERT);
+  if (e.spheres?.length) {
+    const next = parseEnemySpheres(e.spheres.map((s) => ({ vert: remap(s.vert), r: s.r })), e.verts);
+    if (next.length) e.spheres = next;
+    else delete e.spheres;
+  }
   selectedVerts = [newIdx[keep]];
   selectedLines = [];
   markDirty();
@@ -25812,6 +26972,14 @@ function deleteCustomVerts(e) {
   e.verts = n;
   const mappedWeapon = map[e.weaponVert ?? WEAPON_VERT];
   e.weaponVert = mappedWeapon == null || mappedWeapon < 0 ? 0 : mappedWeapon;
+  if (e.spheres?.length) {
+    const next = parseEnemySpheres(
+      e.spheres.map((s) => ({ vert: map[s.vert], r: s.r })).filter((s) => s.vert != null && s.vert >= 0),
+      e.verts
+    );
+    if (next.length) e.spheres = next;
+    else delete e.spheres;
+  }
   selectedVerts = [];
   selectedLines = [];
   markDirty();
@@ -25866,12 +27034,16 @@ async function loadSharewareFromHandle(handle) {
     const buffers = await loadSharewarePakBuffers(handle);
     if (!buffers.length) {
       sharewareModels = {};
+      pakLumps = null;
+      meshCache.clear();
       sharewareMissing = ENEMY_TYPES.map((t) => t.name);
       setStatus("No pak0.pak / pak1.pak in that folder", true);
       refreshPanels();
       return;
     }
     const lumps = parsePakBuffers(buffers);
+    pakLumps = lumps;
+    meshCache.clear();
     const { models, missing } = loadEnemyMdls(lumps);
     sharewareModels = models;
     sharewareMissing = missing;
@@ -25880,6 +27052,8 @@ async function loadSharewareFromHandle(handle) {
     setStatus(`Loaded ${n} enemy model${n === 1 ? "" : "s"} from ${sharewareFolderName()}${miss}`);
   } catch (err) {
     sharewareModels = {};
+    pakLumps = null;
+    meshCache.clear();
     sharewareMissing = ENEMY_TYPES.map((t) => t.name);
     setStatus(String(err.message || err), true);
   }
@@ -25909,6 +27083,7 @@ async function loadProjectSprites() {
   } catch (err) {
     console.warn(err);
   }
+  await refreshFbxList();
 }
 
 async function openSharewareFolder() {
@@ -26153,6 +27328,12 @@ function tickAnimPlay() {
 
 function setOverlayOn(on) {
   overlayOn = !!on;
+  document.getElementById("btn-mesh-overlay")?.classList.toggle("active", overlayOn);
+  if (!overlayOn && bindJoint >= 0) {
+    bindJoint = -1;
+    updateAnimHint();
+    refreshPanels();
+  }
   if (editorMode === "anim") animView.draw();
   markUi();
 }
@@ -26273,6 +27454,9 @@ document.getElementById("btn-mode-cutscene")?.addEventListener("click", () => {
 });
 document.getElementById("btn-mdl-overlay").addEventListener("click", () => {
   setRefSpriteOn(!refSpriteOn);
+});
+document.getElementById("btn-mesh-overlay")?.addEventListener("click", () => {
+  setOverlayOn(!overlayOn);
 });
 document.getElementById("btn-side-right")?.addEventListener("click", () => {
   setSideViewRight(!sideViewRight);
@@ -26601,6 +27785,11 @@ window.addEventListener("keydown", (e) => {
       return;
     }
     if (e.key === "Escape") {
+      if (bindJoint >= 0) {
+        e.preventDefault();
+        setBindJoint(-1);
+        return;
+      }
       if (pendingBind) {
         e.preventDefault();
         pendingBind = null;
@@ -26670,7 +27859,7 @@ async function restoreSharewareQuietly() {
       return;
     }
     const stored = await getStoredSharewareHandle();
-    if (stored && !Object.keys(sharewareModels).length) {
+    if (stored && !pakLumps) {
       const name = sharewareFolderName();
       setStatus(
         name

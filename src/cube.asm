@@ -237,6 +237,18 @@ enemy_logical_frame
 	tay
 	rts
 .elf_busy
+	cpy #EN_ATTACK
+	bne .elf_not_atk
+	lda atk_kind,x
+	bne .elf_atk_r
+	lda #enemy_melee_start - enemy_stand_start
+	bne .elf_push_slot
+.elf_atk_r
+	lda #enemy_attack_start - enemy_stand_start
+.elf_push_slot
+	pha
+	jmp .elf_slot
+.elf_not_atk
 	lda elf_off,y
 	pha
 	cpy #EN_PAIN
@@ -273,6 +285,9 @@ elf_off
 }
 !if enemy_death_start - enemy_stand_start + 2 * PAIN_MAX > 256 {
 	!error "enemy clip-start tables do not fit one index byte from enemy_stand_start"
+}
+!if enemy_melee_start - enemy_stand_start + 2 > 256 {
+	!error "enemy_melee_start does not fit one index byte from enemy_stand_start"
 }
 
 ; Point gx/gy/gz at the current pose for ent_type / obj_i.
@@ -1798,6 +1813,7 @@ enemy_project
 }
 	jsr try_enemy_muzzle
 	jsr mesh_clip
+	jsr enemy_spheres
 !if PROFILE = 1 {
 	ldy #PROF_CLIP
 	jsr prof_add_bucket
@@ -2063,11 +2079,16 @@ try_bite_splat
 	rts
 
 ; If this enemy is on its ranged fire frame (or latched pending), claim sprite-6 muzzle at tip.
-; Slot 12 is the weapon vertex pinned at export. Depth in rot1 for start_enemy_muzzle.
+; Weapon vertex is pinned in slot 12 (or mesh_nv - 1 for 12-vert enemies). Depth in rot1 for start_enemy_muzzle.
 try_enemy_muzzle
 	jsr enemy_muzzle_want
 	bcc .temz_rts
 	ldx #12
+	cpx mesh_nv
+	bcc +
+	ldx mesh_nv
+	dex
++
 	lda CAM_ZH,x
 	bmi .temz_rts
 	sta rot1
